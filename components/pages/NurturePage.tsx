@@ -49,7 +49,7 @@ export function NurturePage({ seq }: { seq: 'offer' | 'statements' | 'renewal' |
     try { const m = await fn(); if (m) setMsg(m); await load(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(''); }
   };
   const s = data?.stats?.[folder || seq];
-  const seqCount = (k: string) => (data?.merchants || []).filter((m: any) => m.sequence === k && !['excluded', 'completed', 'stopped'].includes(m.status)).length;
+  const seqCount = (k: string) => data?.seqCounts?.[k] ?? 0;
 
   return (
     <main className="view" style={{ maxWidth: 'none' }}>

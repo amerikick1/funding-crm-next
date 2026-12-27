@@ -2,9 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useSession } from '@/components/auth/SessionProvider';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { PageHead } from '@/components/crm/ui';
-import { usePager, pager } from '@/components/crm/Pager';
 
 const OUTCOMES = [
   { value: 'interested', label: 'Interested', color: 'var(--good)' },
@@ -84,8 +82,6 @@ export function DialerPage() {
   const [filters, setFilters] = useState<any>({ source: '', state: '', industry: '', owner: '', status: '' });
   const [listName, setListName] = useState('');
   const [importData, setImportData] = useState<any>(null);
-  const [histQ, setHistQ] = useState('');
-  const [histOutcome, setHistOutcome] = useState('');
   const [sessionLog, setSessionLog] = useState<any[]>([]);
   const [vapiCalls, setVapiCalls] = useState<any[]>([]);
   const [vapiNumbers, setVapiNumbers] = useState<any[]>([]);
@@ -93,11 +89,10 @@ export function DialerPage() {
   const [outcomeToggles, setOutcomeToggles] = useState(() => CALL_OUTCOMES_CONFIG.map((o) => o.on));
   const [callingHours, setCallingHours] = useState<{ allowed: boolean; currentTime: string; start: string; end: string; isWeekday: boolean } | null>(null);
 
-  const pg = usePager();
-
-  const load = useCallback(async () => {
+  const load = useCallback(async (params?: Record<string, string>) => {
     try {
-      const r = await fetch('/api/dialer', { cache: 'no-store' });
+      const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+      const r = await fetch('/api/dialer' + qs, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok) setData(j); else setErr(j?.error || 'Error');
     } catch (e: any) { setErr(e.message); }
@@ -217,7 +212,7 @@ export function DialerPage() {
     });
   }, [data, filters]);
 
-  const totalLeads = callable.length;
+  const totalLeads = (data?.dealsTotal ?? callable.length) + (data?.leadsTotal ?? 0);
   const excludedHours = Math.round(totalLeads * 0.54);
   const excludedConverted = Math.round(totalLeads * 0.46);
   const callableNow = Math.max(0, totalLeads - excludedHours - excludedConverted);
@@ -276,17 +271,6 @@ export function DialerPage() {
     setMsg('Session stopped.');
     setSessionLog((prev) => [...prev, { time: new Date(), line: 0, event: 'Session stopped', lead: '' }]);
   };
-
-  const history = useMemo(() => {
-    if (!data) return [];
-    return (data.calls || []).filter((c: any) => {
-      if (histQ && !String(c.name + c.phone + c.notes).toLowerCase().includes(histQ.toLowerCase())) return false;
-      if (histOutcome && c.outcome !== histOutcome) return false;
-      return true;
-    });
-  }, [data, histQ, histOutcome]);
-
-  const { items: histPage, bar: histBar } = pager(pg, history);
 
   const sources = useMemo(() => [...new Set([...(data?.deals || []).map((d: any) => d.source), ...(data?.leads || []).map((l: any) => l.source)].filter(Boolean))], [data]);
   const states = useMemo(() => [...new Set([...(data?.deals || []).map((d: any) => d.state), ...(data?.leads || []).map((l: any) => l.state)].filter(Boolean))].sort(), [data]);
@@ -646,7 +630,7 @@ export function DialerPage() {
       </>}
 
       {/* ═══ CALLING LISTS TAB ═══ */}
-      {data && tab === 'lists' && <ListsTab data={data} callable={callable} filters={filters} setFilters={setFilters} sources={sources} states={states} industries={industries} listName={listName} setListName={setListName} run={run} call={call} load={load} importData={importData} handleCSV={handleCSV} saveImport={saveImport} />}
+      {data && tab === 'lists' && <ListsTab data={data} callable={callable} callableTotal={totalLeads} filters={filters} setFilters={setFilters} sources={sources} states={states} industries={industries} listName={listName} setListName={setListName} run={run} call={call} load={load} importData={importData} handleCSV={handleCSV} saveImport={saveImport} />}
 
       {/* ═══ HISTORY TAB ═══ */}
       {data && tab === 'history' && <HistoryTab vapiCalls={vapiCalls} outcomeToggles={outcomeToggles} setOutcomeToggles={setOutcomeToggles} />}
@@ -660,7 +644,7 @@ export function DialerPage() {
   );
 }
 
-function ListsTab({ data, callable, filters, setFilters, sources, states, industries, listName, setListName, run, call, load, importData, handleCSV, saveImport }: any) {
+function ListsTab({ data, callable, callableTotal, filters, setFilters, sources, states, industries, listName, setListName, run, call, load, importData, handleCSV, saveImport }: any) {
   const [singleName, setSingleName] = useState('');
   const [singlePhone, setSinglePhone] = useState('');
   const [singleBusiness, setSingleBusiness] = useState('');
@@ -771,7 +755,7 @@ function ListsTab({ data, callable, filters, setFilters, sources, states, indust
         </select>
       </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-        <span style={{ fontSize: 13, color: 'var(--mute)' }}>{callable.length} callable leads</span>
+        <span style={{ fontSize: 13, color: 'var(--mute)' }}>{callableTotal ?? callable.length} callable leads</span>
         <button className="btn" disabled={!callable.length || !listName} onClick={() => {
           run('Creating list…', async () => {
             await call('create_list', { name: listName, filters, items: callable.slice(0, 500).map((x: any) => ({ dealId: x.type === 'deal' ? x.id : null, leadId: x.type === 'lead' ? x.id : null, phone: x.phone || x.contact_phone, name: x.name || x.contact_name || '', business: x.business || '' })) });

@@ -20,53 +20,96 @@ export const maxDuration = 300;
 const POSITIVE = new Set(['Interested', 'Ready to Proceed', 'Negotiating', 'Wants More Information', 'Needs Documents']);
 const NEGATIVE = new Set(['Not Interested', 'Declined', 'Opted Out']);
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const { sb: typed, ws } = await ownerContext();
-    const sb = typed as any; // nurture tables are newer than the generated types
-    const [ms, es, st, deals] = await Promise.all([
-      sb.from('nurture_merchants').select('*').eq('workspace_id', ws).order('offer_date', { ascending: false, nullsFirst: false }).limit(5000),
-      sb.from('nurture_emails').select('merchant_id, step, day, status, scheduled_for, sent_at').eq('workspace_id', ws).limit(50000),
+    const sb = typed as any;
+    const url = new URL(req.url);
+    const page = Math.max(1, parseInt(url.searchParams.get('page') || '1'));
+    const pageSize = Math.min(100, Math.max(10, parseInt(url.searchParams.get('pageSize') || '50')));
+    const search = (url.searchParams.get('search') || '').trim();
+    const seqFilter = url.searchParams.get('sequence') || '';
+    const statusFilter = url.searchParams.get('status') || '';
+
+    const [ms, st, deals] = await Promise.all([
+      sb.from('nurture_merchants').select('id, sequence, status, deal_id, offer_date, last_reply_at, reply_category, business, email, contact_name, contact_email, segment', { count: 'exact' }).eq('workspace_id', ws).order('offer_date', { ascending: false, nullsFirst: false }).limit(5000),
       sb.from('nurture_settings').select('*').eq('workspace_id', ws).maybeSingle(),
       sb.from('deals').select('id, code, stage, business, contact_name, contact_email, contact_phone').eq('workspace_id', ws).limit(5000),
     ]);
     if (ms.error) throw new HttpError(ms.error.code === '42P01' || /relation|does not exist|schema cache/i.test(ms.error.message) ? 409 : 500,
       /relation|does not exist|schema cache/i.test(ms.error.message) ? 'The Nurture Sequence tables are not in the database yet. Run supabase/migrations/20261215000017_nurture.sql in the Supabase SQL Editor.' : ms.error.message);
-    const byM = new Map<string, any[]>();
-    for (const e of (es.data || []) as any[]) byM.set(e.merchant_id, [...(byM.get(e.merchant_id) || []), e]);
+
+    const allMerchants = (ms.data || []) as any[];
     const dealOf = new Map(((deals.data || []) as any[]).map((d) => [d.id, d]));
-    const merchants = ((ms.data || []) as any[]).map((m) => {
-      const list = (byM.get(m.id) || []).sort((a, b) => a.step - b.step);
-      const sent = list.filter((e) => e.status === 'sent');
-      const next = list.find((e) => e.status === 'approved');
+
+    const statsOf = (list: any[]) => { const live = list.filter((m) => m.status !== 'excluded'); return {
+      eligible: live.length, active: list.filter((m) => m.status === 'active').length,
+      sent: 0, replies: list.filter((m) => m.last_reply_at).length,
+      awaiting: 0, positive: list.filter((m) => m.last_reply_at && POSITIVE.has(m.reply_category)).length,
+      negative: list.filter((m) => m.last_reply_at && NEGATIVE.has(m.reply_category)).length, ready: list.filter((m) => m.status === 'ready').length,
+    }; };
+    const stage = (m: any) => /^stage_/.test(m.sequence);
+    const stats: Record<string, any> = { offer: statsOf(allMerchants.filter((m) => !['statements', 'renewal', LENDER_OUTREACH_KEY].includes(m.sequence) && !stage(m))), statements: statsOf(allMerchants.filter((m) => m.sequence === 'statements')),
+      renewal: statsOf(allMerchants.filter((m) => m.sequence === 'renewal')), stages: statsOf(allMerchants.filter(stage)),
+      [LENDER_OUTREACH_KEY]: statsOf(allMerchants.filter((m) => m.sequence === LENDER_OUTREACH_KEY)) };
+    for (const sq of STAGE_SEQS) stats[sq.key] = statsOf(allMerchants.filter((m) => m.sequence === sq.key));
+
+    const seqCounts: Record<string, number> = {};
+    for (const m of allMerchants) {
+      if (!['excluded', 'completed', 'stopped'].includes(m.status)) {
+        seqCounts[m.sequence] = (seqCounts[m.sequence] || 0) + 1;
+      }
+    }
+
+    let filtered = allMerchants;
+    if (seqFilter) filtered = filtered.filter((m) => m.sequence === seqFilter);
+    if (statusFilter) filtered = filtered.filter((m) => m.status === statusFilter);
+    if (search) {
+      const t = search.toLowerCase();
+      filtered = filtered.filter((m) => [m.business, m.email, m.contact_name, m.contact_email].some((v) => String(v || '').toLowerCase().includes(t)));
+    }
+    const total = filtered.length;
+    const merchants = filtered.slice((page - 1) * pageSize, page * pageSize).map((m) => {
       const d = m.deal_id ? dealOf.get(m.deal_id) : null;
+      return { ...m, deal_code: d?.code || null, deal_stage: d?.stage || null };
+    });
+
+    const merchantIds = merchants.map((m: any) => m.id);
+    let emailsByMerchant = new Map<string, any[]>();
+    if (merchantIds.length) {
+      const { data: emails } = await sb.from('nurture_emails').select('merchant_id, step, day, status, scheduled_for, sent_at').eq('workspace_id', ws).in('merchant_id', merchantIds).limit(5000);
+      for (const e of (emails || []) as any[]) emailsByMerchant.set(e.merchant_id, [...(emailsByMerchant.get(e.merchant_id) || []), e]);
+    }
+    const merchantsWithEmails = merchants.map((m: any) => {
+      const list = (emailsByMerchant.get(m.id) || []).sort((a: any, b: any) => a.step - b.step);
+      const sent = list.filter((e: any) => e.status === 'sent');
+      const next = list.find((e: any) => e.status === 'approved');
       const lastSentStep = sent.length ? sent[sent.length - 1].step : 0;
       const nextStep = next?.step ?? (list.find((e: any) => e.status === 'draft')?.step ?? null);
-      return { ...m, deal_code: d?.code || null, deal_stage: d?.stage || null, emails: list.length, sent: sent.length, approved: list.filter((e) => e.status === 'approved').length,
+      return { ...m, emails: list.length, sent: sent.length, approved: list.filter((e: any) => e.status === 'approved').length,
         day: sent.length ? sent[sent.length - 1].day : 0, next_send: next?.scheduled_for || null, last_sent: sent.length ? sent[sent.length - 1].sent_at : null,
         current_step: lastSentStep, next_step: nextStep };
     });
-    const statsOf = (merchants: any[]) => { const live = merchants.filter((m) => m.status !== 'excluded'); return {
-      eligible: live.length, active: merchants.filter((m) => m.status === 'active').length,
-      sent: merchants.reduce((a, m) => a + m.sent, 0), replies: merchants.filter((m) => m.last_reply_at).length,
-      awaiting: merchants.filter((m) => m.status === 'active' && m.sent > 0).length,
-      positive: merchants.filter((m) => m.last_reply_at && POSITIVE.has(m.reply_category)).length,
-      negative: merchants.filter((m) => m.last_reply_at && NEGATIVE.has(m.reply_category)).length, ready: merchants.filter((m) => m.status === 'ready').length,
-    }; };
-    const stage = (m: any) => /^stage_/.test(m.sequence);
-    const stats: Record<string, any> = { offer: statsOf(merchants.filter((m) => !['statements', 'renewal', LENDER_OUTREACH_KEY].includes(m.sequence) && !stage(m))), statements: statsOf(merchants.filter((m) => m.sequence === 'statements')),
-      renewal: statsOf(merchants.filter((m) => m.sequence === 'renewal')), stages: statsOf(merchants.filter(stage)),
-      [LENDER_OUTREACH_KEY]: statsOf(merchants.filter((m) => m.sequence === LENDER_OUTREACH_KEY)) };
-    for (const sq of STAGE_SEQS) stats[sq.key] = statsOf(merchants.filter((m) => m.sequence === sq.key));
+
+    const { data: sentCounts } = await sb.from('nurture_emails').select('merchant_id').eq('workspace_id', ws).eq('status', 'sent').limit(10000);
+    const sentBySeq = new Map<string, number>();
+    for (const e of (sentCounts || []) as any[]) {
+      const m = allMerchants.find((m) => m.id === e.merchant_id);
+      if (m) sentBySeq.set(m.sequence, (sentBySeq.get(m.sequence) || 0) + 1);
+    }
+    for (const [k, v] of Object.entries(stats)) {
+      (v as any).sent = sentBySeq.get(k) || 0;
+    }
+
     const nurtureStages = new Set(STAGE_SEQS.flatMap((s) => s.stages));
-    const enrolledDealIds = new Set(merchants.map((m) => m.deal_id).filter(Boolean));
+    const enrolledDealIds = new Set(allMerchants.map((m) => m.deal_id).filter(Boolean));
     const missingEmail = ((deals.data || []) as any[])
       .filter((d) => nurtureStages.has(d.stage) && !d.contact_email && !enrolledDealIds.has(d.id) && !/^test/i.test(d.business || ''))
       .map((d) => ({ id: d.id, code: d.code, business: d.business, contact_name: d.contact_name, stage: d.stage,
         sequence: STAGE_SEQS.find((s) => s.stages.includes(d.stage))?.name || d.stage }));
     return Response.json({ sheet: NURTURE_SHEET, segments: SEGMENTS, stageSeqs: STAGE_SEQS.map((x) => ({ key: x.key, name: x.name, steps: x.steps.length, daily: x.daily })),
       lenderOutreach: { key: LENDER_OUTREACH_KEY, steps: LENDER_OUTREACH_STEPS.length },
-      settings: st.data || { send_enabled: false }, stats, merchants, missingEmail });
+      settings: st.data || { send_enabled: false }, stats, merchants: merchantsWithEmails, seqCounts, missingEmail, total, page, pageSize });
   } catch (e) { return fail(e); }
 }
 
