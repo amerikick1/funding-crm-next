@@ -5,7 +5,7 @@ import { getProspectsDb } from '@/lib/supabase/prospects-db';
 
 export const CRM_TABLES = ['deals', 'leads', 'merchants', 'submissions', 'offers', 'documents', 'fundings', 'activities', 'tasks', 'calendar_events', 'calls',
   'conversations', 'contacts', 'lenders', 'members', 'invites', 'deal_notes', 'intake_items', 'pipeline_stages', 'do_not_call',
-  'nurture_merchants', 'nurture_emails', 'nurture_events',
+  'nurture_merchants', 'nurture_events',
   'email_workflows', 'email_workflow_steps', 'email_workflow_people', 'email_workflow_history'];
 
 export const PROSPECTS_TABLES = ['prospects', 'prospect_lists', 'prospect_list_items', 'call_history', 'sms_history'];

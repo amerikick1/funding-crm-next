@@ -131,7 +131,7 @@ export async function importStatements(sb: Sb, ws: string, token: string) {
     delete upd.extra; // keep stageAtStart from when it was added
     if (excluded && !['excluded', 'opted_out', 'stopped', 'completed'].includes(old.status)) {
       upd.status = 'excluded';
-      await sb.from('nurture_emails').update({ status: 'skipped', error: `Stopped: ${excluded}` }).eq('merchant_id', old.id).in('status', ['draft', 'approved']);
+      upd.next_send_at = null;
     } else if (!excluded && old.status === 'excluded') upd.status = 'not_started';
     must(await sb.from('nurture_merchants').update(upd).eq('id', old.id), 'nurture update');
     updated++;

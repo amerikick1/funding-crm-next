@@ -31,7 +31,7 @@ export async function GET() {
     return Response.json({
       gmail: row('gmail'),
       jotform: row('jotform'),
-      nurture: await tally('nurture_emails', { done: ['sent'], waiting: ['approved', 'sending'], failed: ['failed'] }),
+      nurture: await tally('nurture_merchants', { done: ['completed', 'no_response'], waiting: ['active'], failed: ['failed'] }),
       stips: await tally('stip_requests', { done: ['replied', 'closed'], waiting: ['open', 'drafting'] }),
       sheets: ((sheets || []) as any[]).map((s) => ({ sheet: s.sheet_name, last: s.last_import_at, updated: s.last_result?.updated ?? 0, created: s.last_result?.created ?? 0, errors: s.last_result?.errorCount ?? 0 })),
       failedList: failedList || [],

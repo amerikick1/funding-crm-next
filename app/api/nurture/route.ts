@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { accessToken, fail, HttpError, ownerContext, requireReady } from '@/lib/google/server';
 import { adminClient } from '@/lib/google/background';
-import { approve, sendDue, control, generate, importMerchants, makeDrafts, tick } from '@/lib/nurture/engine';
+import { activate, sendDue, control, importMerchants, stepsOf, tick } from '@/lib/nurture/engine';
 import { NURTURE_SHEET } from '@/lib/nurture/sheet';
 import { importStatements, SEGMENTS } from '@/lib/nurture/statements';
 import { canDraft } from '@/lib/google/drafts';
@@ -13,10 +13,6 @@ import { enrollNewLenders, LENDER_OUTREACH_KEY, LENDER_OUTREACH_STEPS } from '@/
 
 export const maxDuration = 300;
 
-// Nurture Sequence (owner only).
-// GET: merchants with their sequence progress, the summary numbers and settings.
-// POST {action}: import | generate | drafts | approve | pause | resume | stop | settings | tick
-// Reply categories that count as a positive or a negative answer (Follow Up Later and Unclear are neither).
 const POSITIVE = new Set(['Interested', 'Ready to Proceed', 'Negotiating', 'Wants More Information', 'Needs Documents']);
 const NEGATIVE = new Set(['Not Interested', 'Declined', 'Opted Out']);
 
@@ -32,7 +28,7 @@ export async function GET(req: Request) {
     const statusFilter = url.searchParams.get('status') || '';
 
     const [ms, st, deals] = await Promise.all([
-      sb.from('nurture_merchants').select('id, sequence, status, deal_id, offer_date, last_reply_at, reply_category, business, email, contact_name, contact_email, segment', { count: 'exact' }).eq('workspace_id', ws).order('offer_date', { ascending: false, nullsFirst: false }).limit(5000),
+      sb.from('nurture_merchants').select('id, sequence, status, deal_id, offer_date, last_reply_at, reply_category, business, email, contact_name, segment, emails_sent, next_send_at, sending_step', { count: 'exact' }).eq('workspace_id', ws).order('offer_date', { ascending: false, nullsFirst: false }).limit(5000),
       sb.from('nurture_settings').select('*').eq('workspace_id', ws).maybeSingle(),
       sb.from('deals').select('id, code, stage, business, contact_name, contact_email, contact_phone').eq('workspace_id', ws).limit(5000),
     ]);
@@ -44,7 +40,8 @@ export async function GET(req: Request) {
 
     const statsOf = (list: any[]) => { const live = list.filter((m) => m.status !== 'excluded'); return {
       eligible: live.length, active: list.filter((m) => m.status === 'active').length,
-      sent: 0, replies: list.filter((m) => m.last_reply_at).length,
+      sent: list.reduce((a, m) => a + (m.emails_sent || 0), 0),
+      replies: list.filter((m) => m.last_reply_at).length,
       awaiting: 0, positive: list.filter((m) => m.last_reply_at && POSITIVE.has(m.reply_category)).length,
       negative: list.filter((m) => m.last_reply_at && NEGATIVE.has(m.reply_category)).length, ready: list.filter((m) => m.status === 'ready').length,
     }; };
@@ -71,35 +68,12 @@ export async function GET(req: Request) {
     const total = filtered.length;
     const merchants = filtered.slice((page - 1) * pageSize, page * pageSize).map((m) => {
       const d = m.deal_id ? dealOf.get(m.deal_id) : null;
-      return { ...m, deal_code: d?.code || null, deal_stage: d?.stage || null };
+      const totalSteps = stepsOf(m).length;
+      return { ...m, deal_code: d?.code || null, deal_stage: d?.stage || null,
+        emails: totalSteps, sent: m.emails_sent || 0, approved: 0,
+        current_step: m.emails_sent || 0, next_step: (m.emails_sent || 0) < totalSteps ? (m.emails_sent || 0) + 1 : null,
+        next_send: m.next_send_at || null, total_steps: totalSteps };
     });
-
-    const merchantIds = merchants.map((m: any) => m.id);
-    let emailsByMerchant = new Map<string, any[]>();
-    if (merchantIds.length) {
-      const { data: emails } = await sb.from('nurture_emails').select('merchant_id, step, day, status, scheduled_for, sent_at').eq('workspace_id', ws).in('merchant_id', merchantIds).limit(5000);
-      for (const e of (emails || []) as any[]) emailsByMerchant.set(e.merchant_id, [...(emailsByMerchant.get(e.merchant_id) || []), e]);
-    }
-    const merchantsWithEmails = merchants.map((m: any) => {
-      const list = (emailsByMerchant.get(m.id) || []).sort((a: any, b: any) => a.step - b.step);
-      const sent = list.filter((e: any) => e.status === 'sent');
-      const next = list.find((e: any) => e.status === 'approved');
-      const lastSentStep = sent.length ? sent[sent.length - 1].step : 0;
-      const nextStep = next?.step ?? (list.find((e: any) => e.status === 'draft')?.step ?? null);
-      return { ...m, emails: list.length, sent: sent.length, approved: list.filter((e: any) => e.status === 'approved').length,
-        day: sent.length ? sent[sent.length - 1].day : 0, next_send: next?.scheduled_for || null, last_sent: sent.length ? sent[sent.length - 1].sent_at : null,
-        current_step: lastSentStep, next_step: nextStep };
-    });
-
-    const { data: sentCounts } = await sb.from('nurture_emails').select('merchant_id').eq('workspace_id', ws).eq('status', 'sent').limit(10000);
-    const sentBySeq = new Map<string, number>();
-    for (const e of (sentCounts || []) as any[]) {
-      const m = allMerchants.find((m) => m.id === e.merchant_id);
-      if (m) sentBySeq.set(m.sequence, (sentBySeq.get(m.sequence) || 0) + 1);
-    }
-    for (const [k, v] of Object.entries(stats)) {
-      (v as any).sent = sentBySeq.get(k) || 0;
-    }
 
     const nurtureStages = new Set(STAGE_SEQS.flatMap((s) => s.stages));
     const enrolledDealIds = new Set(allMerchants.map((m) => m.deal_id).filter(Boolean));
@@ -109,7 +83,7 @@ export async function GET(req: Request) {
         sequence: STAGE_SEQS.find((s) => s.stages.includes(d.stage))?.name || d.stage }));
     return Response.json({ sheet: NURTURE_SHEET, segments: SEGMENTS, stageSeqs: STAGE_SEQS.map((x) => ({ key: x.key, name: x.name, steps: x.steps.length, daily: x.daily })),
       lenderOutreach: { key: LENDER_OUTREACH_KEY, steps: LENDER_OUTREACH_STEPS.length },
-      settings: st.data || { send_enabled: false }, stats, merchants: merchantsWithEmails, seqCounts, missingEmail, total, page, pageSize });
+      settings: st.data || { send_enabled: false }, stats, merchants, seqCounts, missingEmail, total, page, pageSize });
   } catch (e) { return fail(e); }
 }
 
@@ -119,7 +93,7 @@ export async function POST(req: Request) {
     await requireReady(ctx);
     const body = await req.json().catch(() => ({}));
     const ids: string[] = (Array.isArray(body.ids) ? body.ids : []).map(String).slice(0, 500);
-    const ws = ctx.ws, sb = (adminClient() ?? ctx.sb) as any; // server key: an Admin cannot read fundings, which some sequences need
+    const ws = ctx.ws, sb = (adminClient() ?? ctx.sb) as any;
     switch (body.action) {
       case 'import': if (body.sequence === 'stages') return Response.json(await enrollStages(sb, ws, { dryRun: !!body.dryRun }));
       if (body.sequence === 'renewal') return Response.json(await enrollRenewals(sb, ws, { dryRun: !!body.dryRun }));
@@ -128,17 +102,9 @@ export async function POST(req: Request) {
         const { token } = await accessToken(ctx); const r = await importStatements(sb, ws, token);
         await sb.from('nurture_settings').upsert({ workspace_id: ws, statements_imported_at: new Date().toISOString() }); return Response.json(r);
       } else { const { token } = await accessToken(ctx); const r = await importMerchants(sb, ws, token); await sb.from('nurture_settings').upsert({ workspace_id: ws, sheet_imported_at: new Date().toISOString() }); return Response.json(r); }
-      case 'generate': return Response.json({ results: await generate(sb, ws, ids.slice(0, 12)) });
-      case 'drafts': {
-        const { token, row } = await accessToken(ctx);
-        if (!canDraft(row.scopes)) throw new HttpError(403, 'Google needs permission to make and send Gmail emails. Open Google Sheets & Gmail and press Connect Google again.');
-        return Response.json({ results: await makeDrafts(sb, ws, token, ids.slice(0, 50)) });
-      }
-      case 'approve': {
-        const r = await approve(sb, ws, ids, Array.isArray(body.emailIds) ? body.emailIds.map(String) : undefined);
-        const { token, row } = await accessToken(ctx);
-        const sent = await sendDue(sb, ws, token, row.google_email); // Day 1 goes out now
-        return Response.json({ ...r, sent: sent.sent, errors: sent.errors });
+      case 'activate': {
+        const r = await activate(sb, ws, ids);
+        return Response.json(r);
       }
       case 'pause': case 'resume': case 'stop': return Response.json(await control(sb, ws, ids, body.action));
       case 'settings': {
@@ -146,7 +112,7 @@ export async function POST(req: Request) {
           const { row } = await accessToken(ctx);
           if (!canDraft(row.scopes)) throw new HttpError(403, 'Google needs permission to send Gmail emails. Open Google Sheets & Gmail and press Connect Google again.');
         }
-        if (body.fill && typeof body.fill === 'object') { // the shared [brackets] of the templates; '' clears one
+        if (body.fill && typeof body.fill === 'object') {
           const fill: Record<string, string> = { ...(await savedFill(sb, ws)) };
           for (const { key, label } of SHARED) {
             if (typeof body.fill[key] !== 'string') continue;

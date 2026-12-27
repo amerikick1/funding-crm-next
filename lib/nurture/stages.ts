@@ -90,8 +90,7 @@ async function needFor(sb: Sb, seqKey: string, dealId: string) {
 
 const stopRows = async (sb: Sb, ids: string[], why: string) => {
   if (!ids.length) return;
-  await sb.from('nurture_emails').update({ status: 'skipped', error: why }).in('merchant_id', ids).in('status', ['draft', 'approved']);
-  await sb.from('nurture_merchants').update({ status: 'completed', next_action: why }).in('id', ids);
+  await sb.from('nurture_merchants').update({ status: 'completed', next_action: why, next_send_at: null }).in('id', ids);
 };
 
 /** Adds every deal that qualifies for a stage sequence and writes its emails (drafts). Sends nothing. */
@@ -137,17 +136,12 @@ export async function enrollStages(sb: Sb, ws: string, { dryRun = false } = {}) 
     const row = { workspace_id: ws, source_key: key, sequence: sq.key, segment: sq.name, deal_id: d.id, business: String(d.business || '').slice(0, 200),
       contact_name: d.contact_name || '', email, phone: d.contact_phone || '', lender: sq.key === 'stage_funded' ? f?.lenders?.name || '' : '',
       offer_amount: sq.key === 'stage_funded' ? +f?.amount || null : +d.amount || null, offer_date: f ? String(f.funded_at).slice(0, 10) : null,
-      status: 'drafts_ready', next_action: 'Read the emails, then Approve (nothing is sent before that)',
+      status: 'not_started', next_action: 'Activate to start the sequence',
       extra: { stageAtStart: d.stage, need, agent: d.agent_name || '', from: `Deal ${d.code} in ${sq.name}` } };
     const ins = await sb.from('nurture_merchants').upsert(row, { onConflict: 'workspace_id,source_key', ignoreDuplicates: true }).select('id');
     if (ins.error) throw new Error(`stage add: ${ins.error.message}`);
     const id = (ins.data as any[])?.[0]?.id;
-    if (!id) continue; // added by a run at the same moment
-    const rows = stageEmails(sq.key, row, need).map((e) => {
-      const s = sq.steps.find((x) => x.step === e.step)!;
-      return { workspace_id: ws, merchant_id: id, step: s.step, day: s.day, purpose: s.purpose, subject: e.subject, body: e.body, status: 'draft' };
-    });
-    if (rows.length) must(await sb.from('nurture_emails').upsert(rows, { onConflict: 'merchant_id,step' }), 'stage emails');
+    if (!id) continue;
     // Offer Accepted starts the contract process: a task for the deal owner (once per deal)
     if (sq.key === 'stage_accepted') {
       await sb.from('tasks').upsert({ workspace_id: ws, code: `contract:${d.id}`, title: `Prepare the contract (${d.business})`.slice(0, 300), deal_id: d.id,

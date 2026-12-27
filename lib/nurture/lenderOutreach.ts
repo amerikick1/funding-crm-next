@@ -16,6 +16,12 @@ export const LENDER_OUTREACH_STEPS = [
   { step: 5, day: 21, purpose: 'Check in: open door for future' },
 ];
 
+/** Get a single lender email for a specific step. Used by the engine at send time. */
+export function lenderEmailsFor(lender: { name: string; contact: string }, step: number): { subject: string; body: string } | null {
+  const all = lenderEmails(lender);
+  return all.find((e) => e.step === step) || null;
+}
+
 function lenderEmails(lender: { name: string; contact: string }) {
   const name = lender.contact || 'there';
   return [
@@ -62,20 +68,12 @@ export async function enrollNewLenders(sb: Sb, ws: string, { dryRun = false } = 
       deal_id: null, business: String(l.name || '').slice(0, 200),
       contact_name: l.contact || '', email, phone: l.phone || '',
       lender: l.name, offer_amount: null, offer_date: null,
-      status: 'drafts_ready', next_action: 'Read the emails, then Approve (nothing is sent before that)',
+      status: 'not_started', next_action: 'Activate to start sending',
       extra: { lender_id: l.id, lender_code: l.code, from: `Lender ${l.name}` },
     };
     const ins = await sb.from('nurture_merchants').upsert(row, { onConflict: 'workspace_id,source_key', ignoreDuplicates: true }).select('id');
     if (ins.error) throw new Error(`lender add: ${ins.error.message}`);
-    const id = (ins.data as any[])?.[0]?.id;
-    if (!id) continue;
-
-    const emails = lenderEmails({ name: l.name, contact: l.contact || '' });
-    const rows = emails.map((e) => {
-      const s = LENDER_OUTREACH_STEPS.find((x) => x.step === e.step)!;
-      return { workspace_id: ws, merchant_id: id, step: s.step, day: s.day, purpose: s.purpose, subject: e.subject, body: e.body, status: 'draft' };
-    });
-    if (rows.length) must(await sb.from('nurture_emails').upsert(rows, { onConflict: 'merchant_id,step' }), 'lender emails');
+    if (!(ins.data as any[])?.[0]?.id) continue;
     out.added++;
   }
   return out;
