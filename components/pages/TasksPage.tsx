@@ -1,14 +1,16 @@
 'use client';
 import { useState } from 'react';
+import Link from 'next/link';
 import { pager, usePager } from '@/components/crm/Pager';
 import { useCrm, type Task } from '@/lib/crm/store';
-import { Loading, PageHead, TaskRow } from '@/components/crm/ui';
+import { Av, Loading, PageHead } from '@/components/crm/ui';
 
 const FILTERS: [string, string][] = [['open', 'All open'], ['overdue', 'Overdue'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['done', 'Done'], ['closed', 'Closed deals']];
 
 export function TasksPage() {
   const crm = useCrm();
   const [taskF, setTaskF] = useState('open');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const pg = usePager();
   if (!crm) return <Loading />;
   const { S, h, c } = crm;
@@ -37,27 +39,79 @@ export function TasksPage() {
     } catch { alert('Network error'); } finally { setCleaning(false); }
   };
 
-  const bulkDelete = () => {
-    const label = FILTERS.find(([k]) => k === taskF)?.[1] || taskF;
-    if (!confirm(`Delete ${rows.length} tasks in "${label}"? This cannot be undone.`)) return;
-    const ids = new Set(rows.map((t: Task) => t.id));
-    S.tasks = S.tasks.filter((t: Task) => !ids.has(t.id));
+  const toggle = (id: string) => setSelected(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+
+  const selectAll = () => {
+    const allIds = rows.map((t: Task) => t.id);
+    const allSelected = allIds.every((id: string) => selected.has(id));
+    setSelected(allSelected ? new Set() : new Set(allIds));
+  };
+
+  const deleteSelected = () => {
+    if (!selected.size) return;
+    if (!confirm(`Delete ${selected.size} selected task${selected.size > 1 ? 's' : ''}? This cannot be undone.`)) return;
+    S.tasks = S.tasks.filter((t: Task) => !selected.has(t.id));
+    setSelected(new Set());
     crm.render();
   };
+
+  const deleteOne = (id: string) => {
+    S.tasks = S.tasks.filter((t: Task) => t.id !== id);
+    selected.delete(id);
+    setSelected(new Set(selected));
+    crm.render();
+  };
+
+  const allChecked = rows.length > 0 && rows.every((t: Task) => selected.has(t.id));
 
   return (
     <main className="view">
       <PageHead crumb="Work" title="Tasks" sub="Follow-ups for you and the team." actions={<>
         <button className="btn" style={{ color: 'var(--bad)' }} onClick={cleanupClosed} disabled={cleaning}>{cleaning ? 'Cleaning…' : 'Clean up closed deals'}</button>
-        {rows.length > 0 && <button className="btn" style={{ color: 'var(--bad)' }} onClick={bulkDelete}>Delete all ({rows.length})</button>}
+        {selected.size > 0 && <button className="btn" style={{ color: 'var(--bad)' }} onClick={deleteSelected}>Delete selected ({selected.size})</button>}
         <button className="btn pri" data-act="new-task">+ New task</button>
       </>} />
       <div className="filters">
         {FILTERS.map(([k, l]) => (
-          <button key={k} className={'chip' + (taskF === k ? ' on' : '')} onClick={() => setTaskF(k)}>{l} · {S.tasks.filter(groups[k]).length}</button>
+          <button key={k} className={'chip' + (taskF === k ? ' on' : '')} onClick={() => { setTaskF(k); setSelected(new Set()); }}>{l} · {S.tasks.filter(groups[k]).length}</button>
         ))}
       </div>
-      {(() => { const pp = pager(pg, rows); return <><div className="card list">{rows.length ? pp.items.map((t: Task) => <TaskRow key={t.id} crm={crm} t={t} />) : <p className="empty">Nothing here.</p>}</div>{pp.bar}</>; })()}
+      {(() => {
+        const pp = pager(pg, rows);
+        return <>
+          <div className="card list">
+            {rows.length ? <>
+              <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button className={'check' + (allChecked ? ' on' : '')} onClick={selectAll} aria-label="Select all">{allChecked ? '✓' : ''}</button>
+                <span className="t2">{selected.size ? `${selected.size} selected` : 'Select all'}</span>
+              </div>
+              {pp.items.map((t: Task) => {
+                const due = h.parseDay(t.due), d = t.deal && h.deal(t.deal), late = !t.done && due < today;
+                const checked = selected.has(t.id);
+                return (
+                  <div key={t.id}>
+                    <button className={'check' + (checked ? ' on' : '')} onClick={() => toggle(t.id)} aria-label="Select">{checked ? '✓' : ''}</button>
+                    <div style={{ flex: 1 }}>
+                      <div className="t1" style={t.done ? { textDecoration: 'line-through', color: 'var(--mute)' } : undefined}>{t.title}</div>
+                      <div className="t2">
+                        {d ? <><Link href={`/deals/${encodeURIComponent(d.id)}`}>{d.business}</Link> · </> : null}
+                        <span style={late ? { color: 'var(--bad)', fontWeight: 600 } : undefined}>{due < today + c.DAY && due >= today ? 'Today' : h.fdate(due)}</span>
+                      </div>
+                    </div>
+                    <Av crm={crm} id={t.owner} />
+                    <button className="btn sm ghost" onClick={() => deleteOne(t.id)} aria-label="Delete task">✕</button>
+                  </div>
+                );
+              })}
+            </> : <p className="empty">Nothing here.</p>}
+          </div>
+          {pp.bar}
+        </>;
+      })()}
     </main>
   );
 }
