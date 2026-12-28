@@ -267,7 +267,7 @@ export function DealPage({ id }: { id: string }) {
                       <td className="num mny">{C.money(f.commission)}</td>
                       <td className="num mny">{f.psf === null || f.psf === undefined ? '—' : C.money(f.psf)}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>{C.fdate(f.date)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{f.termCount ? `${f.termCount} ${f.termUnit}` : '—'}{f.freq ? <div className="t2">paid {f.freq}</div> : null}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{f.termCount ? `${f.termCount} ${f.termUnit || 'days'}` : '—'}{f.freq ? <div className="t2">paid {f.freq}</div> : null}</td>
                       <td><span className="badge">{f.type === 'renewal' ? 'Renewal' : 'New deal'}</span></td>
                       <td style={{ whiteSpace: 'nowrap' }}>{f.renewalDate ? C.fdate(Date.parse(f.renewalDate + 'T12:00:00')) : '—'}</td>
                       <td style={{ whiteSpace: 'nowrap' }}><b>{f.rep ? crm.h.user(f.rep).name : f.repName || '—'}</b></td>

@@ -4,6 +4,15 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-28', title: 'Fix missing offer/funding terms + disable lfollow auto-tasks', what: [
+    'Fixed "40 null" display bug — fundings with missing termUnit now default to "days" instead of showing null.',
+    'Sheet imports (importDeals2 and syncDeals3) now save termUnit on offers (defaults to "days" for MCA deals).',
+    'Sheet import funding records now include termCount and termUnit from source data.',
+    'Gmail email import now saves termUnit on offers (defaults to "days").',
+    'Lender follow-up workflow (lfollow) disabled by default — it was creating hundreds of auto-tasks on every submission.',
+    'Fixed Athlead D-1109 funding term: 40 days. Fixed Advanced Animal Health funding term: 170 days.',
+    'All 7 other workflows remain active. Users can re-enable lfollow from the Automations page.',
+  ], before: 'Offers imported from sheets or email showed "40 null" because termUnit was never saved. The lfollow workflow created a "Follow up with LENDER" task for every submission, flooding the task list.', commits: [] },
   { date: '2026-12-28', title: 'Task cleanup: auto-delete on closed deals + bulk delete', what: [
     'When a deal moves to Funded, Declined or Withdrawn, all its tasks are automatically deleted.',
     'Tasks page: new "Delete all" button removes every task in the current filter view, with confirmation.',
