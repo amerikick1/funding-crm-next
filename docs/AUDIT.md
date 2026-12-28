@@ -14,7 +14,7 @@ This report covers architecture, security, correctness, data integrity, integrat
 
 The live product is a full brokerage CRM: Next.js App Router, Supabase Auth + Postgres + Storage, Google Sheets/Gmail, Jotform, Claude/OpenAI document reading, nurture email, social publishing, and a VAPI dialer. It is **not** the “Phase 1 UI only / localStorage / not deployed” app described in `README.md`.
 
-The security baseline for signed-in CRM pages is real: `proxy.ts` refreshes the session, unsigned visitors are sent to `/login?next=…`, API routes generally re-check the user, and Row Level Security plus a later 7-role `access` model limit deal visibility. Token encryption (AES-256-GM) and webhook SSRF checks are in place. `npm run typecheck` and `npm run build` both succeed.
+The security baseline for signed-in CRM pages is real: `proxy.ts` refreshes the session, unsigned visitors are sent to `/login?next=…`, API routes generally re-check the user, and Row Level Security plus a later 7-role `access` model limit deal visibility. Token encryption (AES-256-GCM) and webhook SSRF checks are in place. `npm run typecheck` and `npm run build` both succeed.
 
 The highest risks are operational and authorization, not missing login screens:
 
@@ -42,6 +42,7 @@ Until open signup, nurture send gating, cron auth, and the dialer/VAPI surfaces 
 | Live `/deals` unsigned | HTTP 307 → `/login?next=%2Fdeals` |
 | Live `/api/notifications` unsigned | HTTP 401 |
 | Live security headers | No `Strict-Transport-Security`, CSP, `X-Frame-Options`, or `X-Content-Type-Options` on `/login` |
+| Live `/legacy/crm-engine.js` unsigned | HTTP 200 (public static file) |
 
 Production `CRON_SECRET`, live `grant_membership`, live `cron.job` rows, and signed-in CRM screens were **not** inspected.
 
@@ -329,13 +330,13 @@ Example: `` q.or(`name.ilike.%${search}%,…`) ``. Characters such as `,` `.` `)
 
 ---
 
-### S14 — Medium — Hardcoded merchant PII and staff identifiers in the public engine file
+### S14 — High — Hardcoded merchant PII and staff identifiers in the public engine file
 
-**Verified.** `public/legacy/crm-engine.js` line 1306 includes live-looking fixes, for example phone `(603) 677-6598`, email `Snsconstruction603@myyahoo.com`, contact name `John Carberry`, deal ids, and member UUID `98124fb1-1512-44b4-90a2-dd373c15c2d3`. `proxy.ts` matcher **excludes** `legacy/`, so this file is served without login. `lib/google/outbox.ts` and `lib/alerts/docCheck.ts` hardcode staff emails.
+**Verified.** `public/legacy/crm-engine.js` line 1306 includes live-looking fixes, for example phone `(603) 677-6598`, email `Snsconstruction603@myyahoo.com`, contact name `John Carberry`, deal ids, and member UUID `98124fb1-1512-44b4-90a2-dd373c15c2d3`. `proxy.ts` matcher **excludes** `legacy/`, so this file is served without login. Live check: `GET https://allstatefundpros.up.railway.app/legacy/crm-engine.js` returned HTTP 200 and 309,665 bytes with no session. `lib/google/outbox.ts` and `lib/alerts/docCheck.ts` hardcode staff emails.
 
 The original seed (`data/legacy-seed.cjs`) is gitignored. These boot-time patches are not.
 
-**Impact:** Merchant contact data is world-readable if the Railway host serves `/legacy/crm-engine.js` (typical for `public/`). Staff emails reveal org structure.
+**Impact:** Merchant contact data is world-readable on the live host. Staff emails reveal org structure.
 
 **Fix:** Move remaining one-shot data fixes into SQL migrations. Serve the engine only to signed-in users, or strip PII from the public file.
 
@@ -476,7 +477,7 @@ The in-process worker (`lib/nurture/worker.ts`) and the hourly cron both call `t
 | `private.seed_workspace` (`20261212000002_crm_tables.sql` 543–549) | Original 12; no ONA/NAP/KIF/RNW |
 | Later migrations | Add ONA, NAP, KIF, RNW to **existing** workspaces |
 | `DEF_STAGES` (`crm-engine.js` line 43) | Includes ONA; missing NAP, KIF, RNW |
-| Board filter (`crm-engine.js` line 261, cited by search) | Lost stages hidden except ONA |
+| Board filter (`crm-engine.js` line 261) | Lost stages hidden except ONA |
 
 **Impact:** A new workspace misses stages the automations and accounting rules (`FND`/`RNW`) expect. NAP/KIF deals can disappear from the board unless they are the current column.
 
