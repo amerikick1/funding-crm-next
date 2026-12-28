@@ -292,9 +292,10 @@ I hope this message finds you well.
 I wanted to reach out because you've been doing an excellent job with your payments, and we're excited to offer you an opportunity to take advantage of some more favorable terms!
 Since you've already made 50% or more of your payments and are eligible for refinancing, we can now offer you a funding deal with higher amounts and better terms compared to before.
 To get started, all we need is your updated bank statements for the last three months. This will allow us to craft the best possible offer tailored to your current situation.
-Upload Here: [Upload link]
 Once we have the bank statements, we'll review them and prepare a solid offer for you. If you like the numbers, we can finalize everything at your convenience.
 Please feel free to send the requested documents over whenever you're ready. I look forward to helping you secure the best funding options available!
+Aleksandr Davydov
+Allstate Fund Pros
 Day 2: You May Be Eligible for Additional Working Capital, {FIRST-NAME}
 Hi {FIRST-NAME},
 We wanted to reach out because your business may now be eligible for refinancing and additional working capital.
@@ -307,6 +308,8 @@ To start the review, simply send us:
 
 Renewal reviews are being processed now, so the sooner we receive your documents, the sooner we can review your file.
 Reply to this email with your statements and requested amount to get started.
+Aleksandr Davydov
+Allstate Fund Pros
 Day 4: Let's Take Another Look at Your File, {FIRST-NAME}
 Hi {FIRST-NAME},
 Just following up regarding your renewal eligibility.
@@ -319,6 +322,8 @@ Please reply with:
 
 We are actively reviewing renewal files, and availability may change as we move through this month's approvals.
 Send everything over, and we can get your review started.
+Aleksandr Davydov
+Allstate Fund Pros
 Day 6: Your Renewal Review Is Still Available, {FIRST-NAME}
 Hi {FIRST-NAME},
 Your file is still eligible to be reviewed for refinancing and additional working capital.
@@ -331,6 +336,8 @@ We only need:
 
 We are working through renewal requests now and would like to review your file while the opportunity is still available.
 Reply with your documents and requested amount, and we will take it from there.
+Aleksandr Davydov
+Allstate Fund Pros
 Day 8: Renewal Review Window Closing Soon, {FIRST-NAME}
 Hi {FIRST-NAME},
 We are following up because we have not yet received your documents for your renewal review.
@@ -343,6 +350,8 @@ If you would like us to take another look, send:
 
 Once received, we can review your current numbers and determine what options may be available.
 Reply today if you would like your file reviewed.
+Aleksandr Davydov
+Allstate Fund Pros
 Day 10: {FIRST-NAME}, Final Follow Up on Your Renewal Eligibility
 Hi {FIRST-NAME},
 This is our final follow-up regarding your current renewal eligibility.
@@ -355,6 +364,8 @@ To be reviewed, reply with:
 
 If additional working capital would help your business right now, send your documents today and we will review your file.
 If you are not interested at this time, no problem. We can reconnect when the timing is better.
+Aleksandr Davydov
+Allstate Fund Pros
 9. New Lender Outreach
 Day 1: Introducing Allstate Fund Pros
 Hi {FIRST-NAME},
