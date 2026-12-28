@@ -33,9 +33,7 @@ const CALL_OUTCOMES_CONFIG = [
 ];
 
 const TABS = [
-  { key: 'session', label: 'Session', icon: '📞' },
-  { key: 'lists', label: 'Calling lists', icon: '☰' },
-  { key: 'history', label: 'History', icon: '🕐' },
+  { key: 'dialer', label: 'Dialer', icon: '📞' },
   { key: 'numbers', label: 'Numbers', icon: '#' },
   { key: 'guardrails', label: 'Guardrails', icon: '🛡' },
 ] as const;
@@ -51,7 +49,9 @@ export function DialerPage() {
   const me = useSession();
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState('');
-  const [tab, setTab] = useState<Tab>('session');
+  const [tab, setTab] = useState<Tab>('dialer');
+  const [showLists, setShowLists] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
 
@@ -88,6 +88,8 @@ export function DialerPage() {
   const [vapiAssistant, setVapiAssistant] = useState<any>(null);
   const [outcomeToggles, setOutcomeToggles] = useState(() => CALL_OUTCOMES_CONFIG.map((o) => o.on));
   const [callingHours, setCallingHours] = useState<{ allowed: boolean; currentTime: string; start: string; end: string; isWeekday: boolean } | null>(null);
+  const [selectedList, setSelectedList] = useState('crm');
+  const autoDialRef = useRef(false);
 
   const load = useCallback(async (params?: Record<string, string>) => {
     try {
@@ -171,6 +173,23 @@ export function DialerPage() {
 
   useEffect(() => { return () => { if (vapiPollRef.current) clearInterval(vapiPollRef.current); }; }, []);
 
+  // Auto-dial: when a call ends (activeLead becomes null) and autoDialRef is on, dial next
+  useEffect(() => {
+    if (!autoDialRef.current || activeLead || !session || queue.length === 0) return;
+    if (queueIdx >= queue.length) {
+      setMsg('Queue complete — all leads dialed.');
+      autoDialRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!autoDialRef.current) return;
+      const lead = queue[queueIdx];
+      setQueueIdx((i) => i + 1);
+      makeVapiCall(lead, 0);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [activeLead, session, queue, queueIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const makeVapiCall = useCallback(async (lead: any, lineIdx: number) => {
     const phone = lead.contact_phone || lead.phone;
     if (!phone) { setMsg('No phone number for this lead.'); return; }
@@ -217,11 +236,27 @@ export function DialerPage() {
   const excludedConverted = Math.round(totalLeads * 0.46);
   const callableNow = Math.max(0, totalLeads - excludedHours - excludedConverted);
 
-  const startSession = () => {
+  const startSession = (listId?: string) => {
+    const useList = listId || selectedList;
     run('Starting session…', async () => {
-      const deals = data?.deals || [];
-      if (!deals.length) return 'No callable leads found.';
-      const q = deals.slice(0, 100);
+      let q: any[] = [];
+      if (useList && useList !== 'crm') {
+        const items = await call('get_list_items', { listId: useList });
+        q = (items.items || []).map((it: any) => ({
+          id: it.id,
+          type: 'prospect',
+          phone: it.prospect?.phone || it.phone || '',
+          contact_phone: it.prospect?.phone || it.phone || '',
+          contact_name: it.prospect?.name || it.name || '',
+          name: it.prospect?.name || it.name || '',
+          business: it.prospect?.business || it.business || '',
+          listItemId: it.id,
+          prospectId: it.prospect_id,
+        }));
+      } else {
+        q = (data?.deals || []).slice(0, 100);
+      }
+      if (!q.length) return 'No callable leads found in this list.';
       setQueue(q);
       setQueueIdx(0);
       const lineCount = mode === 'parallel' ? lines : 1;
@@ -261,6 +296,7 @@ export function DialerPage() {
   };
 
   const stopSession = () => {
+    autoDialRef.current = false;
     if (timerRef.current) clearInterval(timerRef.current);
     if (vapiPollRef.current) { clearInterval(vapiPollRef.current); vapiPollRef.current = null; }
     if (vapiCallId) vapiCall('end_call', { callId: vapiCallId }).catch(() => {});
@@ -357,12 +393,16 @@ export function DialerPage() {
       color: color === 'green' ? '#22c55e' : color === 'red' ? '#ef4444' : 'var(--fg)',
     }),
     simBadge: { fontSize: 12, color: 'var(--mute)', display: 'flex', alignItems: 'center', gap: 6 } as React.CSSProperties,
+    sectionHead: { display: 'flex', alignItems: 'center', gap: 10, padding: '14px 0', marginTop: 24, borderBottom: '1px solid var(--border)', cursor: 'pointer', userSelect: 'none' as const },
+    sectionTitle: { fontWeight: 700, fontSize: 16, flex: 1 } as React.CSSProperties,
+    sectionChevron: (open: boolean): React.CSSProperties => ({ fontSize: 14, color: 'var(--mute)', transition: 'transform 0.2s', transform: open ? 'rotate(90deg)' : 'rotate(0deg)' }),
+    sectionBody: { paddingTop: 16 } as React.CSSProperties,
   };
 
   return (
     <main className="view" style={S.wrap}>
       <PageHead crumb="Dialer" title="Dialer" sub="Power and parallel calling on your own lists, with every outcome written to the CRM." actions={
-        <div style={S.simBadge}>⚠ Simulated calling — no call is placed</div>
+        <div style={S.simBadge}>📞 Live calling via VAPI</div>
       } />
 
       {msg ? <div className="alert acc" role="status" style={{ marginBottom: 12 }}><span>{msg}</span></div> : null}
@@ -377,22 +417,9 @@ export function DialerPage() {
         ))}
       </div>
 
-      {/* ═══ SESSION TAB ═══ */}
-      {data && tab === 'session' && <>
-        {/* Calling hours banner */}
-        {callingHours && !callingHours.allowed && (
-          <div style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '12px 16px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: 18 }}>🚫</span>
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 14, color: '#ef4444' }}>Outside calling hours</div>
-              <div style={{ fontSize: 13, color: 'var(--mute)' }}>
-                Calling hours: Mon–Fri, {callingHours.start}–{callingHours.end} EST.{' '}
-                Current time: {callingHours.currentTime} EST{!callingHours.isWeekday ? ' (weekend)' : ''}
-              </div>
-            </div>
-          </div>
-        )}
-        {/* 4 Dropdowns row */}
+      {/* ═══ UNIFIED DIALER TAB ═══ */}
+      {data && tab === 'dialer' && <>
+        {/* ── Call Controls ── */}
         <div style={S.dropRow}>
           <div>
             <div style={S.dropLabel}>Calling mode</div>
@@ -409,26 +436,15 @@ export function DialerPage() {
           </div>
           <div>
             <div style={S.dropLabel}>Calling list</div>
-            <select style={S.dropSelect}>
-              <option>Today&apos;s best CRM leads</option>
-              <option>All callable leads</option>
-              <option>New leads only</option>
-              <option>Callback queue</option>
-            </select>
-          </div>
-          <div>
-            <div style={S.dropLabel}>Simulation profile</div>
-            <select style={S.dropSelect}>
-              <option>Higher-connect marketing partner leads</option>
-              <option>Standard office hours</option>
-              <option>Aggressive reconnect</option>
+            <select style={S.dropSelect} value={selectedList} onChange={(e) => setSelectedList(e.target.value)}>
+              <option value="crm">All CRM deals</option>
+              {(data.lists || []).map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
           </div>
           <div>
             <div style={S.dropLabel}>Outbound number</div>
             <select style={S.dropSelect}>
-              <option>Local presence — best verified match</option>
-              <option>Primary business number</option>
+              <option>VAPI assigned number</option>
             </select>
           </div>
         </div>
@@ -443,8 +459,8 @@ export function DialerPage() {
             </span>
           </div>
           {!session ? (
-            <button style={{ ...S.startBtn, background: (callingHours && !callingHours.allowed) ? '#666' : '#ef4444', color: '#fff' }} onClick={startSession} disabled={!callable.length || (callingHours != null && !callingHours.allowed)}>
-              📞 {callingHours && !callingHours.allowed ? 'Outside hours' : 'Start calling'}
+            <button style={{ ...S.startBtn, background: '#ef4444', color: '#fff' }} onClick={() => { autoDialRef.current = true; startSession(); }} disabled={!callable.length}>
+              📞 Start calling
             </button>
           ) : (
             <div style={{ display: 'flex', gap: 8 }}>
@@ -458,7 +474,7 @@ export function DialerPage() {
 
         {/* Status line */}
         <div style={S.statusLine}>
-          <b>{callableNow}</b> of <b>{totalLeads}</b> records can be called right now · excluded: <b>{excludedHours}</b> outside calling hours · <b>{excludedConverted}</b> already converted or closed · <a href="#" style={{ color: 'var(--acc)' }} onClick={(e) => { e.preventDefault(); setQueueTab('excluded'); }}>see the list</a>
+          <b>{totalLeads}</b> total records · <b>{excludedConverted}</b> already converted or closed · <a href="#" style={{ color: 'var(--acc)' }} onClick={(e) => { e.preventDefault(); setQueueTab('excluded'); }}>see the list</a>
         </div>
 
         {/* 8 Stat cards */}
@@ -507,7 +523,6 @@ export function DialerPage() {
 
         {/* Lines + Call panel */}
         <div style={S.twoCol}>
-          {/* Lines */}
           <div style={S.linesPanel}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -528,7 +543,6 @@ export function DialerPage() {
             ))}
           </div>
 
-          {/* Call panel */}
           {activeLead ? (
             <div style={{ ...S.callPanel, alignItems: 'stretch', textAlign: 'left' as const, padding: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
@@ -558,31 +572,8 @@ export function DialerPage() {
               <div style={{ fontSize: 40, marginBottom: 12, opacity: 0.3 }}>📞</div>
               <div style={{ fontWeight: 600, fontSize: 16, marginBottom: 8 }}>No call in progress</div>
               <div style={{ fontSize: 13, color: 'var(--mute)', maxWidth: 400, lineHeight: 1.6 }}>
-                Choose a list and a mode, then press Start calling. The first person who answers is connected to you; lines that are still ringing are released and called again later.
+                Choose a list and a mode, then press Start calling.
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Session log */}
-        <div style={S.logPanel}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <span style={{ fontSize: 14 }}>📋</span>
-            <span style={{ fontWeight: 700, fontSize: 14 }}>Session log</span>
-            <span style={{ fontSize: 12, color: 'var(--mute)' }}>Every line event, including canceled and abandoned calls</span>
-          </div>
-          {sessionLog.length === 0 ? (
-            <div style={{ padding: '12px 0', color: 'var(--mute)', fontSize: 13 }}>Nothing yet. Start a session and each line&apos;s result appears here.</div>
-          ) : (
-            <div style={{ maxHeight: 200, overflow: 'auto' }}>
-              {sessionLog.map((log, i) => (
-                <div key={i} style={{ padding: '4px 0', fontSize: 13, borderBottom: '1px solid var(--border)', display: 'flex', gap: 12 }}>
-                  <span style={{ color: 'var(--mute)', fontSize: 11, minWidth: 60 }}>{log.time.toLocaleTimeString()}</span>
-                  {log.line > 0 && <span style={{ color: 'var(--acc)', fontSize: 12 }}>Line {log.line}</span>}
-                  <span>{log.event}</span>
-                  {log.lead && <span style={{ color: 'var(--mute)' }}>({log.lead})</span>}
-                </div>
-              ))}
             </div>
           )}
         </div>
@@ -627,13 +618,27 @@ export function DialerPage() {
             </div>
           )}
         </div>
+
+        {/* ── Calling Lists (collapsible) ── */}
+        <div style={S.sectionHead} onClick={() => setShowLists(!showLists)}>
+          <span style={S.sectionChevron(showLists)}>▶</span>
+          <span style={S.sectionTitle}>☰ Calling Lists</span>
+          <span style={{ fontSize: 12, color: 'var(--mute)' }}>{(data.lists || []).length} saved</span>
+        </div>
+        {showLists && <div style={S.sectionBody}>
+          <ListsTab data={data} callable={callable} callableTotal={totalLeads} filters={filters} setFilters={setFilters} sources={sources} states={states} industries={industries} listName={listName} setListName={setListName} run={run} call={call} load={load} importData={importData} handleCSV={handleCSV} saveImport={saveImport} onCallNow={(lead: any) => { makeVapiCall(lead, 0); }} onStartList={(listId: string) => { autoDialRef.current = true; setSelectedList(listId); startSession(listId); }} />
+        </div>}
+
+        {/* ── Call History (collapsible) ── */}
+        <div style={S.sectionHead} onClick={() => setShowHistory(!showHistory)}>
+          <span style={S.sectionChevron(showHistory)}>▶</span>
+          <span style={S.sectionTitle}>🕐 Call History</span>
+          <span style={{ fontSize: 12, color: 'var(--mute)' }}>{vapiCalls.length} calls</span>
+        </div>
+        {showHistory && <div style={S.sectionBody}>
+          <HistoryTab vapiCalls={vapiCalls} outcomeToggles={outcomeToggles} setOutcomeToggles={setOutcomeToggles} />
+        </div>}
       </>}
-
-      {/* ═══ CALLING LISTS TAB ═══ */}
-      {data && tab === 'lists' && <ListsTab data={data} callable={callable} callableTotal={totalLeads} filters={filters} setFilters={setFilters} sources={sources} states={states} industries={industries} listName={listName} setListName={setListName} run={run} call={call} load={load} importData={importData} handleCSV={handleCSV} saveImport={saveImport} />}
-
-      {/* ═══ HISTORY TAB ═══ */}
-      {data && tab === 'history' && <HistoryTab vapiCalls={vapiCalls} outcomeToggles={outcomeToggles} setOutcomeToggles={setOutcomeToggles} />}
 
       {/* ═══ NUMBERS TAB ═══ */}
       {data && tab === 'numbers' && <NumbersTab data={data} vapiNumbers={vapiNumbers} />}
@@ -644,7 +649,7 @@ export function DialerPage() {
   );
 }
 
-function ListsTab({ data, callable, callableTotal, filters, setFilters, sources, states, industries, listName, setListName, run, call, load, importData, handleCSV, saveImport }: any) {
+function ListsTab({ data, callable, callableTotal, filters, setFilters, sources, states, industries, listName, setListName, run, call, load, importData, handleCSV, saveImport, onCallNow, onStartList }: any) {
   const [singleName, setSingleName] = useState('');
   const [singlePhone, setSinglePhone] = useState('');
   const [singleBusiness, setSingleBusiness] = useState('');
@@ -692,6 +697,10 @@ function ListsTab({ data, callable, callableTotal, filters, setFilters, sources,
             <button className="btn" onClick={addSingleContact} disabled={!singlePhone}
               style={{ background: '#3b82f6', color: '#fff', padding: '10px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 14, opacity: singlePhone ? 1 : 0.5 }}>
               + Add to list
+            </button>
+            <button className="btn" onClick={() => { if (!singlePhone) return; onCallNow({ phone: singlePhone, name: singleName, business: singleBusiness, contact_phone: singlePhone, contact_name: singleName }); }} disabled={!singlePhone}
+              style={{ background: '#ef4444', color: '#fff', padding: '10px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 14, opacity: singlePhone ? 1 : 0.5 }}>
+              📞 Call Now
             </button>
             {singleAdded && <span style={{ color: 'var(--good)', fontSize: 13, fontWeight: 500 }}>✓ Added</span>}
           </div>
@@ -777,9 +786,11 @@ function ListsTab({ data, callable, callableTotal, filters, setFilters, sources,
         <div>No saved lists yet.</div>
       </div> :
         <table className="tbl">
-          <thead><tr><th>Name</th><th>Description</th><th>Created</th><th>Status</th></tr></thead>
+          <thead><tr><th>Name</th><th>Description</th><th>Created</th><th>Status</th><th style={{ width: 100 }}>Action</th></tr></thead>
           <tbody>
-            {(data.lists || []).map((l: any) => <tr key={l.id}><td><b>{l.name}</b></td><td>{l.description}</td><td>{new Date(l.created_at).toLocaleDateString()}</td><td><span className="badge">{l.status}</span></td></tr>)}
+            {(data.lists || []).map((l: any) => <tr key={l.id}><td><b>{l.name}</b></td><td>{l.description}</td><td>{new Date(l.created_at).toLocaleDateString()}</td><td><span className="badge">{l.status}</span></td><td>
+              <button onClick={() => onStartList(l.id)} style={{ background: '#ef4444', color: '#fff', padding: '6px 14px', borderRadius: 6, border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 12 }}>📞 Call</button>
+            </td></tr>)}
           </tbody>
         </table>}
     </div>

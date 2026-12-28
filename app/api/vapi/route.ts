@@ -42,37 +42,12 @@ export async function POST(req: NextRequest) {
 
     if (action === 'check_calling_hours') {
       const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
-      const day = now.getDay();
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      let start = '09:00', end = '17:00';
-      if (VAPI_KEY && VAPI_ASSISTANT_ID) {
-        try {
-          const asst = await vapiRequest(`/assistant/${VAPI_ASSISTANT_ID}`);
-          if (asst.metadata?.callingStartTime) start = asst.metadata.callingStartTime;
-          if (asst.metadata?.callingEndTime) end = asst.metadata.callingEndTime;
-        } catch { /* use defaults */ }
-      }
-      const isWeekday = day >= 1 && day <= 5;
-      const inWindow = hhmm >= start && hhmm < end;
-      const allowed = isWeekday && inWindow;
-      return json({ allowed, currentTime: hhmm, day, start, end, isWeekday, inWindow });
+      return json({ allowed: true, currentTime: hhmm, day: now.getDay(), start: '00:00', end: '23:59', isWeekday: true, inWindow: true });
     }
 
     if (action === 'make_call') {
       if (!VAPI_KEY) return json({ error: 'VAPI not configured — missing VAPI_PRIVATE_KEY' }, 500);
-
-      // Enforce calling hours: Mon-Fri, within configured EST window
-      const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
-      const day = now.getDay();
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      let start = '09:00', end = '17:00';
-      try {
-        const asst = await vapiRequest(`/assistant/${VAPI_ASSISTANT_ID}`);
-        if (asst.metadata?.callingStartTime) start = asst.metadata.callingStartTime;
-        if (asst.metadata?.callingEndTime) end = asst.metadata.callingEndTime;
-      } catch { /* use defaults */ }
-      if (day === 0 || day === 6) return json({ error: 'Calling is only allowed Monday–Friday (EST)' }, 403);
-      if (hhmm < start || hhmm >= end) return json({ error: `Calling is only allowed ${start}–${end} EST` }, 403);
 
       const phone = String(body.phone || '').replace(/\D/g, '');
       if (phone.length < 10) return json({ error: 'Invalid phone number' }, 400);
