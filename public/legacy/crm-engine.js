@@ -159,7 +159,8 @@ const log=(d,type,text)=>{d.act.unshift({t:Date.now(),type,by:S.settings.user,te
 // the funding a button points at (data-f = funding code); a deal can have several
 const fundOf=(d,a)=>(a&&a.dataset&&a.dataset.f&&(d.fundings||[]).find(f=>(f.id||d.id)===a.dataset.f))||d.funding;
 function setStage(d,id,why){if(!d||d.stage===id)return;const from=stage(d.stage).name;d.stage=id;log(d,'Stage','Moved from '+from+' to '+stage(id).name+(why?' ('+why+')':''));if(typeof hook==='function')hook('deal.stage_changed',{d});
-  if(typeof fire==='function'){if(id==='DOC')fire('deal.docs_pending',{d});if(id==='RDY')fire('deal.ready',{d});if(id==='FND')fire('deal.funded',{d})}}
+  if(typeof fire==='function'){if(id==='DOC')fire('deal.docs_pending',{d});if(id==='RDY')fire('deal.ready',{d});if(id==='FND')fire('deal.funded',{d})}
+  if(stage(id).type==='won'||stage(id).type==='lost'){const before=S.tasks.length;S.tasks=S.tasks.filter(t=>t.deal!==d.id);if(S.tasks.length<before)toast((before-S.tasks.length)+' task(s) cleared')}}
 function autoAdvance(d){const i=sIdx(d.stage);if(!missing(d).length&&i<sIdx('RDY'))setStage(d,'RDY','all documents received');else if(i<sIdx('APP')&&d.docs.app)setStage(d,'APP','application received');else if(missing(d).length&&d.stage==='APP'&&need(d).some(k=>d.docs[k]&&k!=='app'))setStage(d,'DOC','documents coming in')}
 
 /* ---------- ui helpers ---------- */

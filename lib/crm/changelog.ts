@@ -4,6 +4,12 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-28', title: 'Task cleanup: auto-delete on closed deals + bulk delete', what: [
+    'When a deal moves to Funded, Declined or Withdrawn, all its tasks are automatically deleted.',
+    'Tasks page: new "Delete all" button removes every task in the current filter view, with confirmation.',
+    'Tasks page: new "Clean up closed deals" button runs a one-time database purge of tasks linked to already-closed deals.',
+    'New "Closed deals" filter chip shows tasks still linked to funded/declined/withdrawn deals.',
+  ], before: 'Tasks for closed deals stayed forever — over 1,400 stale tasks accumulated with no way to bulk-remove them.', commits: [] },
   { date: '2026-12-28', title: 'Renewal sort filter', what: [
     'Home renewals table: added "Oldest first / Newest first" toggle to sort renewals by date in either direction.',
     'Works on all tabs — upcoming and past due.',
