@@ -4,8 +4,11 @@ import { encrypt, exchangeCode, googleConfig, globalContext, SCOPES } from '@/li
 // Google sends the owner back here. Check the state, swap the code for tokens, keep only the
 // refresh token (encrypted), and mark the email inbox as connected.
 export async function GET(req: NextRequest) {
+  const fwdHost = req.headers.get('x-forwarded-host');
+  const fwdProto = req.headers.get('x-forwarded-proto') || 'https';
+  const origin = fwdHost ? `${fwdProto}://${fwdHost}` : (process.env.APP_URL || req.nextUrl.origin);
   const back = (q: string) => {
-    const res = NextResponse.redirect(new URL(`/google?${q}`, req.url));
+    const res = NextResponse.redirect(new URL(`/google?${q}`, origin));
     res.cookies.delete({ name: 'g_oauth_state', path: '/auth/google' });
     return res;
   };
@@ -17,7 +20,7 @@ export async function GET(req: NextRequest) {
     const ctx = await globalContext();
     const c = googleConfig();
     if (!c.ok || !c.key) return back(`error=${encodeURIComponent('Google is not set up on the server yet.')}`);
-    const t = await exchangeCode(p.get('code') || '', req.nextUrl.origin);
+    const t = await exchangeCode(p.get('code') || '', origin);
     const granted = (t.scope || '').split(' ');
     const missing = SCOPES.filter((s) => s.startsWith('https://') && !granted.includes(s));
     if (missing.length) return back(`error=${encodeURIComponent('Please tick both boxes (Sheets and Gmail) on the Google screen and try again.')}`);

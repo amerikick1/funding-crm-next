@@ -13,11 +13,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ netw
     await requireAccess(canSettings, 'Only an admin can connect accounts.');
     const { network: n } = await params; if (!isNetwork(n)) throw new HttpError(404, 'Unknown network.');
     const k = keysOf(n);
-    if (!k) return NextResponse.redirect(new URL(`/social-media?tab=settings&error=${encodeURIComponent(`${NETWORKS[n].name} is not set up on the server yet.`)}`, req.url));
+    const fwdHost = req.headers.get('x-forwarded-host');
+    const fwdProto = req.headers.get('x-forwarded-proto') || 'https';
+    const origin = fwdHost ? `${fwdProto}://${fwdHost}` : (process.env.APP_URL || req.nextUrl.origin);
+    if (!k) return NextResponse.redirect(new URL(`/social-media?tab=settings&error=${encodeURIComponent(`${NETWORKS[n].name} is not set up on the server yet.`)}`, origin));
     seal('check'); // stops here if tokens could not be stored safely
     const state = randomBytes(24).toString('base64url'), verifier = randomBytes(48).toString('base64url');
-    const res = NextResponse.redirect(authUrl(n, k, `${req.nextUrl.origin}/auth/social/${n}/callback`, state, createHash('sha256').update(verifier).digest('base64url')));
-    res.cookies.set('soc_oauth', `${n}.${state}.${verifier}`, { httpOnly: true, sameSite: 'lax', secure: req.nextUrl.protocol === 'https:', path: '/auth/social', maxAge: 900 });
+    const res = NextResponse.redirect(authUrl(n, k, `${origin}/auth/social/${n}/callback`, state, createHash('sha256').update(verifier).digest('base64url')));
+    res.cookies.set('soc_oauth', `${n}.${state}.${verifier}`, { httpOnly: true, sameSite: 'lax', secure: fwdHost ? fwdProto === 'https' : req.nextUrl.protocol === 'https:', path: '/auth/social', maxAge: 900 });
     return res;
   } catch (e) { return fail(e); }
 }

@@ -11,8 +11,11 @@ export const maxDuration = 120;
 // The network sends the person back here: check it is the sign-in we started, swap the code for tokens, store them encrypted.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ network: string }> }) {
   const { network: n } = await params, p = req.nextUrl.searchParams;
+  const fwdHost = req.headers.get('x-forwarded-host');
+  const fwdProto = req.headers.get('x-forwarded-proto') || 'https';
+  const origin = fwdHost ? `${fwdProto}://${fwdHost}` : (process.env.APP_URL || req.nextUrl.origin);
   const back = (q: Record<string, string>) => {
-    const res = NextResponse.redirect(new URL(`/social-media?${new URLSearchParams({ tab: 'settings', ...q })}`, req.url));
+    const res = NextResponse.redirect(new URL(`/social-media?${new URLSearchParams({ tab: 'settings', ...q })}`, origin));
     res.cookies.delete({ name: 'soc_oauth', path: '/auth/social' });
     return res;
   };
@@ -24,7 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ netw
     if (!state || net !== n || state !== p.get('state')) return back({ error: `The ${name} sign-in expired or was not started here. Try again.` });
     const me = await requireAccess(canSettings, 'Only an admin can connect accounts.'), k = keysOf(n), db = adminClient();
     if (!k || !db) return back({ error: `${name} is not set up on the server yet.` });
-    const list = await exchange(n, k, `${req.nextUrl.origin}/auth/social/${n}/callback`, (p.get('code') || '').replace(/#_$/, ''), verifier);
+    const list = await exchange(n, k, `${origin}/auth/social/${n}/callback`, (p.get('code') || '').replace(/#_$/, ''), verifier);
     if (!list.length) return back({ error: n === 'facebook' ? 'No Facebook Page was shared. Connect again and tick the Page on the Facebook screen.' : `${name} did not share an account.` });
     const saved = must(await db.from('social_accounts').upsert(list.map((c) => connectionRow(me.ws, me.id, n, c)), { onConflict: 'workspace_id,network,external_id' }).select('id')) as { id: string }[];
     if (n !== 'x' && n !== 'linkedin') after(async () => { for (const a of saved) await syncAccount(db, a.id).catch(() => {}); }); // its earlier posts
