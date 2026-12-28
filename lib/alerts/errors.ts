@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { queueClient } from '@/lib/jobs/queue';
 import { sendSlack, slackHook } from './slack';
 
-const APP_URL = process.env.APP_URL || 'https://funding-crm-next.vercel.app';
+const APP_URL = process.env.APP_URL || 'https://allstatefundpros.up.railway.app';
 const SEEN = 'slack_errors_seen', DAY = 864e5;
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 export const dealLink = (code: string) => `${APP_URL}/deals/${encodeURIComponent(code)}`;

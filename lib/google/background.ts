@@ -114,7 +114,7 @@ async function renewWatch(sb: any, ws: string) {
 
 /** Ask Google Drive to call us whenever a synced submission sheet changes, so the CRM updates right away.
  *  Drive alerts last at most a day: the hourly timer renews any that end within 3 hours. */
-export const sheetWatchJob = (sb: any, ws: string, base = process.env.APP_URL || 'https://funding-crm-next.vercel.app') => watched(sb, ws, 'Lender sheet change alerts', () => renewSheetWatch(sb, ws, base));
+export const sheetWatchJob = (sb: any, ws: string, base = process.env.APP_URL || 'https://allstatefundpros.up.railway.app') => watched(sb, ws, 'Lender sheet change alerts', () => renewSheetWatch(sb, ws, base));
 async function renewSheetWatch(sb: any, ws: string, base: string) {
   const { token } = await workspaceToken(sb, ws);
   const { data: srcs } = await sb.from('sheet_sources').select('spreadsheet_id').eq('workspace_id', ws).eq('kind', 'lenders'); // submission sheets: not watched (Gmail only)
