@@ -22,7 +22,9 @@ export function HomePage() {
   const mine = useMine();
   const router = useRouter();
   const ses = useSession();
-  const [renP, setRenP] = useState<'day' | 'week' | 'month' | 'm3' | 'all'>('month');
+  const [renP, setRenP] = useState<'day' | 'week' | 'month' | 'm3' | 'all' | 'past'>('month');
+  const [editingRenewal, setEditingRenewal] = useState<string | null>(null);
+  const [renewalSaving, setRenewalSaving] = useState(false);
   if (!crm) return <Loading />;
   const { S, h } = crm;
   const me = S.settings.user;
@@ -90,30 +92,54 @@ export function HomePage() {
         <div className="grid">
           {(() => {
             const lname = (lid: string) => (S.lenders.find((l: any) => l.id === lid) || { name: lid || '—' }).name;
-            const LIM = { day: 0, week: 7, month: 30, m3: 90, all: 100000 } as const; const max = LIM[renP];
-            const all = deals.map((d: Deal) => ({ d, r: C.renewalOf(d) })).filter((x: any) => x.r && x.r.days >= 0).sort((a: any, b: any) => a.r.days - b.r.days);
-            const ren = all.filter((x: any) => x.r.days <= max);
-            const n = (m: number) => all.filter((x: any) => x.r.days <= m).length;
-            const P: [typeof renP, string, number][] = [['day', 'Today', n(0)], ['week', 'This week', n(7)], ['month', 'This month', n(30)], ['m3', 'Next 3 months', n(90)], ['all', 'All upcoming', n(100000)]];
+            const withR = deals.map((d: Deal) => ({ d, r: C.renewalOf(d) })).filter((x: any) => x.r);
+            const upcoming = withR.filter((x: any) => x.r.days >= 0).sort((a: any, b: any) => a.r.days - b.r.days);
+            const pastDue = withR.filter((x: any) => x.r.days < 0).sort((a: any, b: any) => a.r.days - b.r.days);
+            const isPast = renP === 'past';
+            const LIM = { day: 0, week: 7, month: 30, m3: 90, all: 100000, past: 0 } as const; const max = LIM[renP];
+            const ren = isPast ? pastDue : upcoming.filter((x: any) => x.r.days <= max);
+            const n = (m: number) => upcoming.filter((x: any) => x.r.days <= m).length;
+            const P: [typeof renP, string, number][] = [['day', 'Today', n(0)], ['week', 'This week', n(7)], ['month', 'This month', n(30)], ['m3', 'Next 3 months', n(90)], ['all', 'All upcoming', n(100000)], ['past', 'Past due', pastDue.length]];
+            const saveRenewalDate = async (code: string, newDate: string) => {
+              setRenewalSaving(true);
+              try {
+                const res = await fetch('/api/fundings/renewal-date', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, renewal_date: newDate }) });
+                const j = await res.json();
+                if (!res.ok) { alert(j.error || 'Could not update'); return; }
+                setEditingRenewal(null);
+                window.location.reload();
+              } catch { alert('Network error'); } finally { setRenewalSaving(false); }
+            };
             return (
               <div className="tw">
                 <div style={{ padding: '14px 16px 6px', gap: 8, flexWrap: 'wrap' }} className="row">
-                  <h2>Upcoming renewals <span className="mute" style={{ fontWeight: 500 }}>{ren.length}</span></h2>
-                  <span className="seg" style={{ marginLeft: 8 }}>{P.map(([k, t, c]) => <button key={k} className={renP === k ? 'on' : ''} onClick={() => setRenP(k)}>{t} · {c}</button>)}</span>
+                  <h2>{isPast ? 'Past due renewals' : 'Upcoming renewals'} <span className="mute" style={{ fontWeight: 500 }}>{ren.length}</span></h2>
+                  <span className="seg" style={{ marginLeft: 8 }}>{P.map(([k, t, c]) => <button key={k} className={renP === k ? 'on' : ''} onClick={() => setRenP(k)} style={k === 'past' && pastDue.length > 0 ? { color: '#ef4444' } : undefined}>{t} · {c}</button>)}</span>
                   <Link className="btn sm ghost" style={{ marginLeft: 'auto' }} href="/nurture">Renewals →</Link>
                 </div>
                 <table className="stack">
-                  <thead><tr><th>Deal</th><th>Renewal date</th><th className="num">Days remaining</th><th>Funder</th><th>Owner</th></tr></thead>
+                  <thead><tr><th>Deal</th><th>Renewal date</th><th className="num">{isPast ? 'Days overdue' : 'Days remaining'}</th><th>Funder</th><th>Owner</th>{isPast && <th>Update</th>}</tr></thead>
                   <tbody>
                     {ren.length ? ren.map(({ d, r }: any) => (
                       <tr key={d.id} className="lk" onClick={e => { if (!(e.target as HTMLElement).closest('a,button,select,input')) router.push(dealHref(d.id)); }}>
                         <td><div className="t1">{d.business}</div><div className="t2">{d.id}</div></td>
                         <td style={{ whiteSpace: 'nowrap' }}>{C.fdate(r.date)}</td>
-                        <td className="num"><b style={{ color: r.days <= 7 ? '#f59e0b' : undefined }}>{r.days === 0 ? 'Today' : r.days + ' days'}</b></td>
+                        <td className="num"><b style={{ color: isPast ? '#ef4444' : r.days <= 7 ? '#f59e0b' : undefined }}>{isPast ? Math.abs(r.days) + ' days' : r.days === 0 ? 'Today' : r.days + ' days'}</b></td>
                         <td>{lname(r.lender)}</td>
                         <td><Av crm={crm} id={d.owner} /></td>
+                        {isPast && <td onClick={e => e.stopPropagation()}>
+                          {editingRenewal === r.fundingCode ? (
+                            <span className="row" style={{ gap: 4 }}>
+                              <input type="date" defaultValue={new Date(r.date).toISOString().slice(0, 10)} style={{ fontSize: 13, padding: '2px 4px' }} onKeyDown={e => { if (e.key === 'Enter') saveRenewalDate(r.fundingCode, (e.target as HTMLInputElement).value); if (e.key === 'Escape') setEditingRenewal(null); }} ref={el => el?.focus()} disabled={renewalSaving} />
+                              <button className="btn sm" disabled={renewalSaving} onClick={e => { const inp = (e.target as HTMLElement).previousElementSibling as HTMLInputElement; saveRenewalDate(r.fundingCode, inp.value); }}>{renewalSaving ? '…' : 'Save'}</button>
+                              <button className="btn sm ghost" onClick={() => setEditingRenewal(null)} disabled={renewalSaving}>✕</button>
+                            </span>
+                          ) : (
+                            <button className="btn sm ghost" onClick={() => setEditingRenewal(r.fundingCode)}>Set new date</button>
+                          )}
+                        </td>}
                       </tr>
-                    )) : <tr><td colSpan={5} className="empty">No renewals {({ day: 'today', week: 'in the next 7 days', month: 'in the next 30 days', m3: 'in the next 3 months', all: 'coming up' } as const)[renP]}.</td></tr>}
+                    )) : <tr><td colSpan={isPast ? 6 : 5} className="empty">{isPast ? 'No past due renewals.' : 'No renewals ' + ({ day: 'today', week: 'in the next 7 days', month: 'in the next 30 days', m3: 'in the next 3 months', all: 'coming up', past: '' } as const)[renP] + '.'}</td></tr>}
                   </tbody>
                 </table>
               </div>

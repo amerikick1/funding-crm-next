@@ -4,6 +4,11 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-28', title: 'Past due renewals with inline date editing', what: [
+    'Home: new "Past due" tab on Upcoming renewals shows deals whose renewal date has passed, with days overdue in red.',
+    'Each past-due row has a "Set new date" button to update the renewal date inline — saves to the database and logs the change in deal history.',
+    'New API endpoint /api/fundings/renewal-date for owners to update renewal dates directly.',
+  ], before: 'Past-due renewals were hidden — only future renewals showed. No way to update renewal dates from the home page.', commits: [] },
   { date: '2026-12-24', title: 'Agent lookup and notification emojis', what: [
     'Deals with no agent are checked automatically: the submission sheet is read first, then a Slack message asks in #funding-doctors.',
     'Each deal is asked about only once. If the sheet has the agent, the deal is updated without asking.',
