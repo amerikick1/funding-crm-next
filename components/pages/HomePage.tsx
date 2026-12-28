@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { setMine, useCrm, useMine, type Deal, type Task } from '@/lib/crm/store';
 import { useSession } from '@/components/auth/SessionProvider';
 import { canMoney } from '@/lib/crm/access';
-import { Av, Loading, PageHead, ScopeSeg, StBadge, TaskRow, dealHref } from '@/components/crm/ui';
+import { Av, Loading, PageHead, ScopeSeg, StBadge, dealHref } from '@/components/crm/ui';
 
 const offerValue = (d: Deal) => { const os = ((d as any).offers || []).filter((o: any) => o.status !== 'Declined' && o.status !== 'Revised'); const acc = os.find((o: any) => o.status === 'Accepted'); return acc ? acc.amount || 0 : os.length ? Math.max(...os.map((o: any) => o.amount || 0)) : d.amount || 0; }; // Pipeline value: approved deals not closed (Offers Received, Offer Accepted, Offer Not Accepted), best live offer each. Home dashboard: same sections, numbers and wording as the original home() + My view scope.
 /** This month's PSF from the Funding Book, for the whole team. */
@@ -56,6 +56,10 @@ export function HomePage() {
   ].filter(Boolean) as [string, string, string][];
 
   const myTasks = tasks.filter(t => !t.done).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 6);
+  const [selTasks, setSelTasks] = useState<Set<string>>(new Set());
+  const toggleTask = (id: string) => setSelTasks(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const deleteSelTasks = () => { if (!selTasks.size || !confirm(`Delete ${selTasks.size} selected task${selTasks.size > 1 ? 's' : ''}? This cannot be undone.`)) return; S.tasks = S.tasks.filter((t: Task) => !selTasks.has(t.id)); setSelTasks(new Set()); crm.render(); };
+  const deleteOneTask = (id: string) => { S.tasks = S.tasks.filter((t: Task) => t.id !== id); selTasks.delete(id); setSelTasks(new Set(selTasks)); crm.render(); };
   // this month's submissions: rows from the submission sheet's month tab (ref GS-…, some dated late last month) plus Gmail / Jotform deals created this month
   const monthDeals = deals.filter(d => String((d as any).ref || '').startsWith('GS-') || d.created >= mStart);
   const byStage = S.stages.map((st: any) => ({ st, ds: monthDeals.filter(d => d.stage === st.id) })).filter((x: any) => x.st.type === 'open' || x.ds.length);
@@ -164,8 +168,22 @@ export function HomePage() {
         </div>
         <div className="grid">
           <div className="card">
-            <div className="hd"><h2>Tasks</h2><button className="btn sm" data-act="new-task">+ Add</button></div>
-            <div className="list">{myTasks.length ? myTasks.map(t => <TaskRow key={t.id} crm={crm} t={t} />) : <p className="mute">No open tasks.</p>}</div>
+            <div className="hd"><h2>Tasks</h2>{selTasks.size > 0 && <button className="btn sm" style={{ color: 'var(--bad)' }} onClick={deleteSelTasks}>Delete ({selTasks.size})</button>}<button className="btn sm" data-act="new-task">+ Add</button></div>
+            <div className="list">{myTasks.length ? myTasks.map(t => {
+              const due = h.parseDay(t.due), d = t.deal && h.deal(t.deal), late = !t.done && due < today;
+              const checked = selTasks.has(t.id);
+              return (
+                <div key={t.id}>
+                  <button className={'check' + (checked ? ' on' : '')} onClick={() => toggleTask(t.id)} aria-label="Select">{checked ? '✓' : ''}</button>
+                  <div style={{ flex: 1 }}>
+                    <div className="t1">{t.title}</div>
+                    <div className="t2">{d ? <><Link href={`/deals/${encodeURIComponent(d.id)}`}>{d.business}</Link> · </> : null}<span style={late ? { color: 'var(--bad)', fontWeight: 600 } : undefined}>{due < today + 86400000 && due >= today ? 'Today' : h.fdate(due)}</span></div>
+                  </div>
+                  <Av crm={crm} id={t.owner} />
+                  <button className="btn sm ghost" onClick={() => deleteOneTask(t.id)} aria-label="Delete task">✕</button>
+                </div>
+              );
+            }) : <p className="mute">No open tasks.</p>}</div>
             <Link className="btn sm ghost" href="/tasks">All tasks →</Link>
           </div>
           <div className="card">
