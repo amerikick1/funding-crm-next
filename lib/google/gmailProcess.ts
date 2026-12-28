@@ -169,7 +169,12 @@ export async function processInbox(sb: Sb, ws: string, memberId: string, token: 
           // Gmail never adds lenders: an unknown lender name is only noted on the deal's history
           if (!lender && c.lender_new) { lender = lenders.find((l) => key(l.name) === key(c.lender_new)) || null; if (!lender) ch.did.push(`unknown lender "${String(c.lender_new).slice(0, 60)}" (not added)`); }
           const line = `${stamp(m.date)} — ${String(c.note || m.subject).slice(0, 400)} (Gmail)`;
-          const status = STATUSES.includes(c.status) ? c.status : kind === 'submission_sent' ? 'Submitted' : null;
+          let status = STATUSES.includes(c.status) ? c.status : kind === 'submission_sent' ? 'Submitted' : null;
+          // Guard: when the email body clearly says "declined" but the AI classified it as Approved, override
+          if (status === 'Approved' && !c.offer && /\b(unable to (fund|approve|offer|provide)|cannot (fund|approve)|decline[ds]?|denied|does not (meet|qualify)|not approved|ineligible|no longer able|not (able|in a position) to (fund|move forward))\b/i.test(m.text.slice(0, 2000))) {
+            status = 'Declined';
+            ch.did.push('status corrected: AI said Approved but email says Declined');
+          }
 
           // one submission per lender on the deal
           if (lender && status) {

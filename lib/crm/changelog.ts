@@ -4,6 +4,14 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-29', title: 'Patrick\'s concerns: data fixes + duplicate merge', what: [
+    'Fixed 6 funding records: Athlead lender corrected from EMINENT to KICK ADVANCE, rep assignments fixed on 6 deals.',
+    'Removed 2 wrongly parsed Hughes D-1067 offers ($13.5M and $1.35M were misread from "$13,500 / 26 weekly payments").',
+    'Merged 7 duplicate deal pairs: Bernstein, Hughes, Joel Steiner, Hair Science, Mammas Cafe, Parks, Eternal Realm. Offers, submissions and history preserved on the kept deal.',
+    'Set term units on 44 offers that showed "null" — parsed from email notes where possible, defaulted to days for MCA.',
+    'Decline-language guard: when AI classifies a lender email as "Approved" but the email says "unable to fund/approve", status is overridden to "Declined".',
+    'Activated 7 lenders requested by Patrick: Vader, Everest, Honest, DLP, Spartan, Woodmere, Liberty.',
+  ], before: 'Multiple data issues flagged by Patrick: wrong lenders on fundings, duplicate deals inflating counts, wrongly parsed offer amounts, 44 offers showing "null" terms, decline emails saved as approvals.', commits: [] },
   { date: '2026-12-28', title: 'Fix missing offer/funding terms + disable lfollow auto-tasks', what: [
     'Fixed "40 null" display bug — fundings with missing termUnit now default to "days" instead of showing null.',
     'Sheet imports (importDeals2 and syncDeals3) now save termUnit on offers (defaults to "days" for MCA deals).',
