@@ -4,6 +4,12 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-29', title: 'Tasks: auto off + My tasks filter', what: [
+    'All automatic task workflows disabled. Tasks are now manual only — create them yourself.',
+    'Tasks page defaults to "My tasks" — each person sees only their own tasks.',
+    'Home page Tasks card also shows only your own tasks.',
+    'Workflows can be re-enabled individually on the Automations page if needed.',
+  ], before: 'Hundreds of auto tasks buried the real work. Everyone saw all tasks, not just their own.', commits: [] },
   { date: '2026-12-29', title: 'Fix wrong stages + declines saved as Approved', what: [
     'New stage: "Killed in Finals" (KIF) — for deals close to funding that fell through.',
     '9 deals moved to Declined, 1 to Killed in Finals (District Flames). 7 resubmitted deals (Bernstein, Mood Orlando, Holly, Owtta, TC Technologies, Hour of Change, Steve\'s and Son\'s) left in Submitted per Patrick.',

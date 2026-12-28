@@ -5,11 +5,11 @@ import { pager, usePager } from '@/components/crm/Pager';
 import { useCrm, type Task } from '@/lib/crm/store';
 import { Av, Loading, PageHead } from '@/components/crm/ui';
 
-const FILTERS: [string, string][] = [['open', 'All open'], ['overdue', 'Overdue'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['done', 'Done'], ['closed', 'Closed deals']];
+const FILTERS: [string, string][] = [['mine', 'My tasks'], ['open', 'All open'], ['overdue', 'Overdue'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['done', 'Done'], ['closed', 'Closed deals']];
 
 export function TasksPage() {
   const crm = useCrm();
-  const [taskF, setTaskF] = useState('open');
+  const [taskF, setTaskF] = useState('mine');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [cleaning, setCleaning] = useState(false);
   const pg = usePager();
@@ -18,6 +18,7 @@ export function TasksPage() {
   const today = h.startDay(Date.now());
   const closedStages = new Set(S.stages.filter((s: any) => s.type === 'won' || s.type === 'lost').map((s: any) => s.id));
   const groups: Record<string, (t: Task) => boolean> = {
+    mine: t => !t.done && t.owner === S.settings.user,
     overdue: t => !t.done && h.parseDay(t.due) < today,
     today: t => !t.done && h.parseDay(t.due) >= today && h.parseDay(t.due) < today + c.DAY,
     upcoming: t => !t.done && h.parseDay(t.due) >= today + c.DAY,
