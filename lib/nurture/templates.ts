@@ -1,4 +1,4 @@
-// The 9 nurture sequences (user, 12/23): 7 emails each, on workdays 1, 3, 5, 7, 9, 11 and 14. Fixed text, no AI.
+// The 9 nurture sequences. Most have 7 emails; renewal has 6 (from Spark Membership). Fixed text, no AI.
 // Pure code (no server parts), so the screens, the sender and Marketing can all use it.
 import { TEMPLATE_TEXT } from './templateText.ts';
 
@@ -59,7 +59,7 @@ export const applyFill = (text: string, fill: Fill) => text.replace(BRACKET, (al
 /** The [brackets] still to be filled in. An email with any of these is never approved or sent. */
 export const unfilled = (...texts: string[]) => [...new Set(texts.flatMap((t) => [...t.matchAll(BRACKET)].map((m) => m[0])))];
 
-/** The steps of a folder's workflow: 7 emails with the footer, and the workdays between them. */
+/** The steps of a folder's workflow: emails with the footer, and the workdays between them. */
 export function templateSteps(key: string) {
   const mails = sequence(key)?.emails || [];
   return mails.flatMap((e, i) => [

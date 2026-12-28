@@ -286,49 +286,75 @@ Hi {FIRST-NAME},
 You're all set, so I'll stop the regular emails. Save my number for questions about your payments, balance or future plans: [Phone].
 Thank you again, and I'm rooting for {BUSINESS}.
 8. Renewal follow-up
-Day 1: You've reached your renewal point
+Day 1: Special Offer for Your Refunding - Let's Explore Better Terms!
 Hi {FIRST-NAME},
-You're about halfway through your current term, so {BUSINESS} may be eligible for a renewal review. Approval isn't guaranteed, but I can check your options.
-Do you need extra working capital right now?
-Day 3: How a renewal works
+I hope this message finds you well.
+I wanted to reach out because you've been doing an excellent job with your payments, and we're excited to offer you an opportunity to take advantage of some more favorable terms!
+Since you've already made 50% or more of your payments and are eligible for refinancing, we can now offer you a funding deal with higher amounts and better terms compared to before.
+To get started, all we need is your updated bank statements for the last three months. This will allow us to craft the best possible offer tailored to your current situation.
+Upload Here: [Upload link]
+Once we have the bank statements, we'll review them and prepare a solid offer for you. If you like the numbers, we can finalize everything at your convenience.
+Please feel free to send the requested documents over whenever you're ready. I look forward to helping you secure the best funding options available!
+Day 2: You May Be Eligible for Additional Working Capital, {FIRST-NAME}
 Hi {FIRST-NAME},
-With many renewals, part of the new funding pays off your current balance and you receive the rest. Before you decide, ask to see:
+We wanted to reach out because your business may now be eligible for refinancing and additional working capital.
+Since you have worked with us before, we would like to review your file again and see what options may currently be available.
+To start the review, simply send us:
 
-* Your current balance
-* The cash you'll actually receive
-* The new total payback
-* The new payment
+* Your last 3 months of business bank statements
+* Your current month-to-date activity
+* The amount you are looking for
 
-I'll go through each number with you. Want me to start?
-Day 5: What would you do with more capital?
+Renewal reviews are being processed now, so the sooner we receive your documents, the sooner we can review your file.
+Reply to this email with your statements and requested amount to get started.
+Day 4: Let's Take Another Look at Your File, {FIRST-NAME}
 Hi {FIRST-NAME},
-A renewal makes the most sense when there's a clear use for it, such as inventory for a busy season, equipment or a new job.
-What's next for {BUSINESS}? Tell me the goal and the amount you have in mind.
-Day 7: What we need for a renewal review
-Hi {FIRST-NAME},
-To check your options, please send:
+Just following up regarding your renewal eligibility.
+If your business could use additional working capital, we would like to take another look at your file and determine what may be available based on your current business performance.
+Please reply with:
 
-* Your last [3] months of business bank statements
-* The amount you'd like
-* What you'd use it for
+* Last 3 months of business bank statements
+* Current month-to-date activity
+* Amount needed
 
-Upload here: [Upload link]
-Day 9: Should you renew now or wait?
+We are actively reviewing renewal files, and availability may change as we move through this month's approvals.
+Send everything over, and we can get your review started.
+Day 6: Your Renewal Review Is Still Available, {FIRST-NAME}
 Hi {FIRST-NAME},
-Renewing isn't always the right move. If cash flow is comfortable and you don't have a specific need, waiting could cost you less.
-If you're unsure, let's look at the numbers together. Does [day/time] work?
-Day 11: Would you like a renewal review?
-Hi {FIRST-NAME},
-A one-word reply is all I need:
+Your file is still eligible to be reviewed for refinancing and additional working capital.
+If you have upcoming expenses, inventory needs, payroll, expansion plans, or simply want additional cash flow available, now may be a good time to have us review your options.
+We only need:
 
-* Yes: review my options
-* Later: check back in 30 days
-* No: I don't need more funding
+* Your latest 3 months of business bank statements
+* Current month-to-date activity
+* The amount you need
 
-Day 14: Last note about your renewal
+We are working through renewal requests now and would like to review your file while the opportunity is still available.
+Reply with your documents and requested amount, and we will take it from there.
+Day 8: Renewal Review Window Closing Soon, {FIRST-NAME}
 Hi {FIRST-NAME},
-I'll stop following up about a renewal for now. Your current agreement stays the same, and there's nothing you need to do.
-If you'd like a review later, reply here or call [Phone].
+We are following up because we have not yet received your documents for your renewal review.
+Your business may still qualify for refinancing and additional working capital, but we do not want you to miss the current review window.
+If you would like us to take another look, send:
+
+* Last 3 months of business bank statements
+* Current month-to-date activity
+* Amount requested
+
+Once received, we can review your current numbers and determine what options may be available.
+Reply today if you would like your file reviewed.
+Day 10: {FIRST-NAME}, Final Follow Up on Your Renewal Eligibility
+Hi {FIRST-NAME},
+This is our final follow-up regarding your current renewal eligibility.
+If you are interested in refinancing or accessing additional working capital, we would still like the opportunity to review your file before we close out this renewal follow-up.
+To be reviewed, reply with:
+
+* Your last 3 months of business bank statements
+* Current month-to-date activity
+* The amount you are looking for
+
+If additional working capital would help your business right now, send your documents today and we will review your file.
+If you are not interested at this time, no problem. We can reconnect when the timing is better.
 9. New Lender Outreach
 Day 1: Introducing Allstate Fund Pros
 Hi {FIRST-NAME},
