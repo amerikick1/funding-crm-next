@@ -26,6 +26,7 @@ export function HomePage() {
   const [renSort, setRenSort] = useState<'oldest' | 'newest'>('oldest');
   const [editingRenewal, setEditingRenewal] = useState<string | null>(null);
   const [renewalSaving, setRenewalSaving] = useState(false);
+  const [selTasks, setSelTasks] = useState<Set<string>>(new Set());
   if (!crm) return <Loading />;
   const { S, h } = crm;
   const me = S.settings.user;
@@ -56,7 +57,6 @@ export function HomePage() {
   ].filter(Boolean) as [string, string, string][];
 
   const myTasks = tasks.filter(t => !t.done).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 6);
-  const [selTasks, setSelTasks] = useState<Set<string>>(new Set());
   const toggleTask = (id: string) => setSelTasks(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const deleteSelTasks = () => { if (!selTasks.size || !confirm(`Delete ${selTasks.size} selected task${selTasks.size > 1 ? 's' : ''}? This cannot be undone.`)) return; S.tasks = S.tasks.filter((t: Task) => !selTasks.has(t.id)); setSelTasks(new Set()); crm.render(); };
   const deleteOneTask = (id: string) => { S.tasks = S.tasks.filter((t: Task) => t.id !== id); selTasks.delete(id); setSelTasks(new Set(selTasks)); crm.render(); };

@@ -11,6 +11,7 @@ export function TasksPage() {
   const crm = useCrm();
   const [taskF, setTaskF] = useState('open');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [cleaning, setCleaning] = useState(false);
   const pg = usePager();
   if (!crm) return <Loading />;
   const { S, h, c } = crm;
@@ -26,7 +27,6 @@ export function TasksPage() {
   };
   const rows = S.tasks.filter(groups[taskF]).sort((a: Task, b: Task) => a.due.localeCompare(b.due));
 
-  const [cleaning, setCleaning] = useState(false);
   const cleanupClosed = async () => {
     if (!confirm('Delete all tasks linked to Funded, Declined and Withdrawn deals from the database? This cannot be undone.')) return;
     setCleaning(true);
