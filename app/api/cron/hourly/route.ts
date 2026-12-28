@@ -15,8 +15,8 @@ export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
 
 // Hourly: renew the "sheet changed" alert and pull the monthly submission sheet so stages, lender lines and offers stay current while the
-// sheet is still the source of truth. Called every hour by a Supabase timer (pg_cron), since Vercel's
-// free plan only allows a daily timer. New mail and Jotform forms already arrive instantly by webhook.
+// sheet is still the source of truth. Called every 15 min by a Supabase timer (pg_cron).
+// New mail and Jotform forms already arrive instantly by webhook.
 export async function GET(req: Request) {
   const want = process.env.CRON_SECRET;
   if (want && req.headers.get('authorization') !== `Bearer ${want}`) return new Response('not allowed', { status: 403 });
