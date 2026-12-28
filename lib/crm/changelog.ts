@@ -4,6 +4,13 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-29', title: 'Renewal Pending tab + snooze workflow', what: [
+    'New "Pending" tab on Home renewals — shows deals snoozed with a next-check date.',
+    'Snooze button on past-due renewals: set a check-back date and reason (e.g. "resubmit in 2 weeks"). Deal moves to Pending until that date.',
+    'When the check date arrives, the deal returns to Past due / Today automatically.',
+    'Clear snooze button on pending deals to bring them back immediately.',
+    'Snoozed deals stay out of Past due and upcoming counts until their check date.',
+  ], before: 'Past-due renewals had no way to be snoozed or deferred — they stayed in the list even when the lender said "resubmit later".', commits: [] },
   { date: '2026-12-29', title: 'Patrick\'s concerns: data fixes + duplicate merge', what: [
     'Fixed 6 funding records: Athlead lender corrected from EMINENT to KICK ADVANCE, rep assignments fixed on 6 deals.',
     'Removed 2 wrongly parsed Hughes D-1067 offers ($13.5M and $1.35M were misread from "$13,500 / 26 weekly payments").',

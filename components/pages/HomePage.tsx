@@ -22,10 +22,11 @@ export function HomePage() {
   const mine = useMine();
   const router = useRouter();
   const ses = useSession();
-  const [renP, setRenP] = useState<'day' | 'week' | 'month' | 'm3' | 'all' | 'past'>('month');
+  const [renP, setRenP] = useState<'day' | 'week' | 'month' | 'm3' | 'all' | 'past' | 'pending'>('month');
   const [renSort, setRenSort] = useState<'oldest' | 'newest'>('oldest');
   const [editingRenewal, setEditingRenewal] = useState<string | null>(null);
   const [renewalSaving, setRenewalSaving] = useState(false);
+  const [snoozingRenewal, setSnoozingRenewal] = useState<string | null>(null);
   const [selTasks, setSelTasks] = useState<Set<string>>(new Set());
   if (!crm) return <Loading />;
   const { S, h } = crm;
@@ -98,14 +99,16 @@ export function HomePage() {
           {(() => {
             const lname = (lid: string) => (S.lenders.find((l: any) => l.id === lid) || { name: lid || '—' }).name;
             const withR = deals.map((d: Deal) => ({ d, r: C.renewalOf(d) })).filter((x: any) => x.r);
-            const upcoming = withR.filter((x: any) => x.r.days >= 0).sort((a: any, b: any) => a.r.days - b.r.days);
-            const pastDue = withR.filter((x: any) => x.r.days < 0).sort((a: any, b: any) => a.r.days - b.r.days);
-            const isPast = renP === 'past';
-            const LIM = { day: 0, week: 7, month: 30, m3: 90, all: 100000, past: 0 } as const; const max = LIM[renP];
-            const renRaw = isPast ? pastDue : upcoming.filter((x: any) => x.r.days <= max);
+            const snoozed = withR.filter((x: any) => x.r.nextCheckDate && x.r.nextCheckDays > 0);
+            const notSnoozed = withR.filter((x: any) => !x.r.nextCheckDate || x.r.nextCheckDays <= 0);
+            const upcoming = notSnoozed.filter((x: any) => x.r.days >= 0).sort((a: any, b: any) => a.r.days - b.r.days);
+            const pastDue = notSnoozed.filter((x: any) => x.r.days < 0).sort((a: any, b: any) => a.r.days - b.r.days);
+            const isPast = renP === 'past'; const isPending = renP === 'pending';
+            const LIM = { day: 0, week: 7, month: 30, m3: 90, all: 100000, past: 0, pending: 0 } as const; const max = LIM[renP];
+            const renRaw = isPast ? pastDue : isPending ? snoozed.sort((a: any, b: any) => a.r.nextCheckDays - b.r.nextCheckDays) : upcoming.filter((x: any) => x.r.days <= max);
             const ren = renSort === 'newest' ? [...renRaw].reverse() : renRaw;
             const n = (m: number) => upcoming.filter((x: any) => x.r.days <= m).length;
-            const P: [typeof renP, string, number][] = [['day', 'Today', n(0)], ['week', 'This week', n(7)], ['month', 'This month', n(30)], ['m3', 'Next 3 months', n(90)], ['all', 'All upcoming', n(100000)], ['past', 'Past due', pastDue.length]];
+            const P: [typeof renP, string, number][] = [['day', 'Today', n(0)], ['week', 'This week', n(7)], ['month', 'This month', n(30)], ['m3', 'Next 3 months', n(90)], ['all', 'All upcoming', n(100000)], ['past', 'Past due', pastDue.length], ['pending', 'Pending', snoozed.length]];
             const saveRenewalDate = async (code: string, newDate: string) => {
               setRenewalSaving(true);
               try {
@@ -116,24 +119,47 @@ export function HomePage() {
                 window.location.reload();
               } catch { alert('Network error'); } finally { setRenewalSaving(false); }
             };
+            const saveSnooze = async (code: string, date: string, reason: string) => {
+              setRenewalSaving(true);
+              try {
+                const res = await fetch('/api/fundings/renewal-date', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, next_check_date: date, next_check_reason: reason }) });
+                const j = await res.json();
+                if (!res.ok) { alert(j.error || 'Could not save'); return; }
+                setSnoozingRenewal(null);
+                window.location.reload();
+              } catch { alert('Network error'); } finally { setRenewalSaving(false); }
+            };
+            const clearSnooze = async (code: string) => {
+              setRenewalSaving(true);
+              try {
+                const res = await fetch('/api/fundings/renewal-date', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, next_check_date: '', next_check_reason: '' }) });
+                if (!res.ok) { const j = await res.json(); alert(j.error || 'Could not clear'); return; }
+                window.location.reload();
+              } catch { alert('Network error'); } finally { setRenewalSaving(false); }
+            };
+            const tabTitle = isPast ? 'Past due renewals' : isPending ? 'Pending renewals' : 'Upcoming renewals';
             return (
               <div className="tw">
                 <div style={{ padding: '14px 16px 6px', gap: 8, flexWrap: 'wrap' }} className="row">
-                  <h2>{isPast ? 'Past due renewals' : 'Upcoming renewals'} <span className="mute" style={{ fontWeight: 500 }}>{ren.length}</span></h2>
-                  <span className="seg" style={{ marginLeft: 8 }}>{P.map(([k, t, c]) => <button key={k} className={renP === k ? 'on' : ''} onClick={() => setRenP(k)} style={k === 'past' && pastDue.length > 0 ? { color: '#ef4444' } : undefined}>{t} · {c}</button>)}</span>
+                  <h2>{tabTitle} <span className="mute" style={{ fontWeight: 500 }}>{ren.length}</span></h2>
+                  <span className="seg" style={{ marginLeft: 8 }}>{P.map(([k, t, c]) => <button key={k} className={renP === k ? 'on' : ''} onClick={() => setRenP(k)} style={k === 'past' && pastDue.length > 0 ? { color: '#ef4444' } : k === 'pending' && snoozed.length > 0 ? { color: '#f59e0b' } : undefined}>{t} · {c}</button>)}</span>
                   <button className="btn sm ghost" style={{ marginLeft: 'auto' }} onClick={() => setRenSort(s => s === 'oldest' ? 'newest' : 'oldest')}>{renSort === 'oldest' ? '↑ Oldest first' : '↓ Newest first'}</button>
                   <Link className="btn sm ghost" href="/nurture">Renewals →</Link>
                 </div>
                 <table className="stack">
-                  <thead><tr><th>Deal</th><th>Renewal date</th><th className="num">{isPast ? 'Days overdue' : 'Days remaining'}</th><th>Funder</th><th>Owner</th>{isPast && <th>Update</th>}</tr></thead>
+                  <thead><tr><th>Deal</th><th>Renewal date</th><th className="num">{isPast ? 'Days overdue' : isPending ? 'Check in' : 'Days remaining'}</th><th>Funder</th><th>Owner</th>{(isPast || isPending) && <th>{isPending ? 'Reason' : 'Actions'}</th>}</tr></thead>
                   <tbody>
                     {ren.length ? ren.map(({ d, r }: any) => (
-                      <tr key={d.id} className="lk" onClick={e => { if (!(e.target as HTMLElement).closest('a,button,select,input')) router.push(dealHref(d.id)); }}>
+                      <tr key={d.id} className="lk" onClick={e => { if (!(e.target as HTMLElement).closest('a,button,select,input,textarea')) router.push(dealHref(d.id)); }}>
                         <td><div className="t1">{d.business}</div><div className="t2">{d.id}</div></td>
                         <td style={{ whiteSpace: 'nowrap' }}>{C.fdate(r.date)}</td>
-                        <td className="num"><b style={{ color: isPast ? '#ef4444' : r.days <= 7 ? '#f59e0b' : undefined }}>{isPast ? Math.abs(r.days) + ' days' : r.days === 0 ? 'Today' : r.days + ' days'}</b></td>
+                        <td className="num"><b style={{ color: isPast ? '#ef4444' : isPending ? '#f59e0b' : r.days <= 7 ? '#f59e0b' : undefined }}>{isPast ? Math.abs(r.days) + ' days' : isPending ? (r.nextCheckDays === 0 ? 'Today' : r.nextCheckDays + ' days') : r.days === 0 ? 'Today' : r.days + ' days'}</b></td>
                         <td>{lname(r.lender)}</td>
                         <td><Av crm={crm} id={d.owner} /></td>
+                        {isPending && <td onClick={e => e.stopPropagation()}>
+                          <span style={{ fontSize: 13 }}>{r.nextCheckReason || '—'}</span>
+                          <button className="btn sm ghost" style={{ marginLeft: 8 }} disabled={renewalSaving} onClick={() => clearSnooze(r.fundingCode)}>✕ Clear</button>
+                        </td>}
                         {isPast && <td onClick={e => e.stopPropagation()}>
                           {editingRenewal === r.fundingCode ? (
                             <span className="row" style={{ gap: 4 }}>
@@ -141,12 +167,22 @@ export function HomePage() {
                               <button className="btn sm" disabled={renewalSaving} onClick={e => { const inp = (e.target as HTMLElement).previousElementSibling as HTMLInputElement; saveRenewalDate(r.fundingCode, inp.value); }}>{renewalSaving ? '…' : 'Save'}</button>
                               <button className="btn sm ghost" onClick={() => setEditingRenewal(null)} disabled={renewalSaving}>✕</button>
                             </span>
+                          ) : snoozingRenewal === r.fundingCode ? (
+                            <span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                              <input type="date" id={'snz-d-' + r.fundingCode} style={{ fontSize: 13, padding: '2px 4px' }} disabled={renewalSaving} />
+                              <input type="text" id={'snz-r-' + r.fundingCode} placeholder="Reason (e.g. resubmit in 2 weeks)" style={{ fontSize: 13, padding: '2px 6px', minWidth: 180 }} disabled={renewalSaving} onKeyDown={e => { if (e.key === 'Enter') { const dt = (document.getElementById('snz-d-' + r.fundingCode) as HTMLInputElement).value; if (!dt) { alert('Pick a date'); return; } saveSnooze(r.fundingCode, dt, (e.target as HTMLInputElement).value); } if (e.key === 'Escape') setSnoozingRenewal(null); }} />
+                              <button className="btn sm" disabled={renewalSaving} onClick={() => { const dt = (document.getElementById('snz-d-' + r.fundingCode) as HTMLInputElement).value; const rs = (document.getElementById('snz-r-' + r.fundingCode) as HTMLInputElement).value; if (!dt) { alert('Pick a date'); return; } saveSnooze(r.fundingCode, dt, rs); }}>{renewalSaving ? '…' : 'Snooze'}</button>
+                              <button className="btn sm ghost" onClick={() => setSnoozingRenewal(null)} disabled={renewalSaving}>✕</button>
+                            </span>
                           ) : (
-                            <button className="btn sm ghost" onClick={() => setEditingRenewal(r.fundingCode)}>Set new date</button>
+                            <span className="row" style={{ gap: 4 }}>
+                              <button className="btn sm ghost" onClick={() => setEditingRenewal(r.fundingCode)}>Set new date</button>
+                              <button className="btn sm ghost" onClick={() => setSnoozingRenewal(r.fundingCode)} style={{ color: '#f59e0b' }}>Snooze</button>
+                            </span>
                           )}
                         </td>}
                       </tr>
-                    )) : <tr><td colSpan={isPast ? 6 : 5} className="empty">{isPast ? 'No past due renewals.' : 'No renewals ' + ({ day: 'today', week: 'in the next 7 days', month: 'in the next 30 days', m3: 'in the next 3 months', all: 'coming up', past: '' } as const)[renP] + '.'}</td></tr>}
+                    )) : <tr><td colSpan={(isPast || isPending) ? 6 : 5} className="empty">{isPast ? 'No past due renewals.' : isPending ? 'No pending renewals.' : 'No renewals ' + ({ day: 'today', week: 'in the next 7 days', month: 'in the next 30 days', m3: 'in the next 3 months', all: 'coming up', past: '', pending: '' } as const)[renP] + '.'}</td></tr>}
                   </tbody>
                 </table>
               </div>
