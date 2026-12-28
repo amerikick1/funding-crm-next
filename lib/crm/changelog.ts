@@ -4,6 +4,10 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-28', title: 'Renewal sort filter', what: [
+    'Home renewals table: added "Oldest first / Newest first" toggle to sort renewals by date in either direction.',
+    'Works on all tabs — upcoming and past due.',
+  ], before: 'Renewals were always sorted oldest first with no option to change.', commits: [] },
   { date: '2026-12-28', title: 'Past due renewals with inline date editing', what: [
     'Home: new "Past due" tab on Upcoming renewals shows deals whose renewal date has passed, with days overdue in red.',
     'Each past-due row has a "Set new date" button to update the renewal date inline — saves to the database and logs the change in deal history.',

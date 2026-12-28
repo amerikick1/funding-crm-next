@@ -23,6 +23,7 @@ export function HomePage() {
   const router = useRouter();
   const ses = useSession();
   const [renP, setRenP] = useState<'day' | 'week' | 'month' | 'm3' | 'all' | 'past'>('month');
+  const [renSort, setRenSort] = useState<'oldest' | 'newest'>('oldest');
   const [editingRenewal, setEditingRenewal] = useState<string | null>(null);
   const [renewalSaving, setRenewalSaving] = useState(false);
   if (!crm) return <Loading />;
@@ -97,7 +98,8 @@ export function HomePage() {
             const pastDue = withR.filter((x: any) => x.r.days < 0).sort((a: any, b: any) => a.r.days - b.r.days);
             const isPast = renP === 'past';
             const LIM = { day: 0, week: 7, month: 30, m3: 90, all: 100000, past: 0 } as const; const max = LIM[renP];
-            const ren = isPast ? pastDue : upcoming.filter((x: any) => x.r.days <= max);
+            const renRaw = isPast ? pastDue : upcoming.filter((x: any) => x.r.days <= max);
+            const ren = renSort === 'newest' ? [...renRaw].reverse() : renRaw;
             const n = (m: number) => upcoming.filter((x: any) => x.r.days <= m).length;
             const P: [typeof renP, string, number][] = [['day', 'Today', n(0)], ['week', 'This week', n(7)], ['month', 'This month', n(30)], ['m3', 'Next 3 months', n(90)], ['all', 'All upcoming', n(100000)], ['past', 'Past due', pastDue.length]];
             const saveRenewalDate = async (code: string, newDate: string) => {
@@ -115,7 +117,8 @@ export function HomePage() {
                 <div style={{ padding: '14px 16px 6px', gap: 8, flexWrap: 'wrap' }} className="row">
                   <h2>{isPast ? 'Past due renewals' : 'Upcoming renewals'} <span className="mute" style={{ fontWeight: 500 }}>{ren.length}</span></h2>
                   <span className="seg" style={{ marginLeft: 8 }}>{P.map(([k, t, c]) => <button key={k} className={renP === k ? 'on' : ''} onClick={() => setRenP(k)} style={k === 'past' && pastDue.length > 0 ? { color: '#ef4444' } : undefined}>{t} · {c}</button>)}</span>
-                  <Link className="btn sm ghost" style={{ marginLeft: 'auto' }} href="/nurture">Renewals →</Link>
+                  <button className="btn sm ghost" style={{ marginLeft: 'auto' }} onClick={() => setRenSort(s => s === 'oldest' ? 'newest' : 'oldest')}>{renSort === 'oldest' ? '↑ Oldest first' : '↓ Newest first'}</button>
+                  <Link className="btn sm ghost" href="/nurture">Renewals →</Link>
                 </div>
                 <table className="stack">
                   <thead><tr><th>Deal</th><th>Renewal date</th><th className="num">{isPast ? 'Days overdue' : 'Days remaining'}</th><th>Funder</th><th>Owner</th>{isPast && <th>Update</th>}</tr></thead>
