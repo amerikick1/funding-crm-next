@@ -4,12 +4,12 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
-  { date: '2026-12-29', title: 'Fix 17 wrong-stage deals + Killed in Finals stage', what: [
-    'New stage: "Killed in Finals" (KIF) — for deals that were close to funding but fell through.',
-    '16 deals moved to Declined (Not Approved): Cheryl Real Estate, Mood Orlando, Bernstein-Schwartz, Steven Nguyen, Holly Holdings, Sonny\'s Lawn Care, Connect-A-Service, Owtta This World, A.O.F.R.G, TC Technologies, Terry Construction, Hour of Change, Steve\'s and Son\'s, Ken Snitz, SHE Family, Jacks Pest.',
-    '1 deal moved to Killed in Finals: District Flames.',
-    'Tasks cleared on all 17 deals (closed deals don\'t need tasks).',
-  ], before: '17 December deals showed active stages (like Offer Accepted) in the CRM but were actually dead files per the sheet.', commits: [] },
+  { date: '2026-12-29', title: 'Fix wrong stages + declines saved as Approved', what: [
+    'New stage: "Killed in Finals" (KIF) — for deals close to funding that fell through.',
+    '9 deals moved to Declined, 1 to Killed in Finals (District Flames). 7 resubmitted deals (Bernstein, Mood Orlando, Holly, Owtta, TC Technologies, Hour of Change, Steve\'s and Son\'s) left in Submitted per Patrick.',
+    'Fixed 8 One River submission lines wrongly saved as Approved → Declined. Deals: NEO, Sonny\'s, Steinhour, Steve\'s and Son\'s, Matchless, Sunshine, T and M, James & Jordan. BES\'T (Forward) confirmed real approval — left as Approved.',
+    'Decline-language guard already live prevents future misclassifications.',
+  ], before: 'Some December deals showed wrong stages. 9 lender lines (mostly One River) said "unable to provide funding" but CRM saved them as Approved.', commits: [] },
   { date: '2026-12-29', title: 'Renewal Pending tab + snooze workflow', what: [
     'New "Pending" tab on Home renewals — shows deals snoozed with a next-check date.',
     'Snooze button on past-due renewals: set a check-back date and reason (e.g. "resubmit in 2 weeks"). Deal moves to Pending until that date.',
