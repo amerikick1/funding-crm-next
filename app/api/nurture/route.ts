@@ -27,10 +27,16 @@ export async function GET(req: Request) {
     const seqFilter = url.searchParams.get('sequence') || '';
     const statusFilter = url.searchParams.get('status') || '';
 
-    const [ms, st, deals] = await Promise.all([
+    const allWfPeople = async () => { const r = await sb.from('email_workflow_people').select('workflow_id, status, email').eq('workspace_id', ws).limit(10000); return (r.data || []) as any[]; };
+    const allWfHistory = async () => { const r = await sb.from('email_workflow_history').select('workflow_id, kind, status, person_id').eq('workspace_id', ws).eq('kind', 'email').eq('status', 'sent').limit(50000); return (r.data || []) as any[]; };
+    const allWfFlows = async () => { const r = await sb.from('email_workflows').select('id, folder, campaign, status').eq('workspace_id', ws).neq('status', 'deleted').limit(500); return (r.data || []) as any[]; };
+    const [ms, st, deals, wfPeople, wfHistory, wfFlows] = await Promise.all([
       sb.from('nurture_merchants').select('id, sequence, status, deal_id, offer_date, last_reply_at, reply_category, business, email, contact_name, segment, emails_sent, next_send_at, sending_step', { count: 'exact' }).eq('workspace_id', ws).order('offer_date', { ascending: false, nullsFirst: false }).limit(5000),
       sb.from('nurture_settings').select('*').eq('workspace_id', ws).maybeSingle(),
       sb.from('deals').select('id, code, stage, business, contact_name, contact_email, contact_phone').eq('workspace_id', ws).limit(5000),
+      allWfPeople().catch(() => [] as any[]),
+      allWfHistory().catch(() => [] as any[]),
+      allWfFlows().catch(() => [] as any[]),
     ]);
     if (ms.error) throw new HttpError(ms.error.code === '42P01' || /relation|does not exist|schema cache/i.test(ms.error.message) ? 409 : 500,
       /relation|does not exist|schema cache/i.test(ms.error.message) ? 'The Nurture Sequence tables are not in the database yet. Run supabase/migrations/20261215000017_nurture.sql in the Supabase SQL Editor.' : ms.error.message);
@@ -38,18 +44,40 @@ export async function GET(req: Request) {
     const allMerchants = (ms.data || []) as any[];
     const dealOf = new Map(((deals.data || []) as any[]).map((d) => [d.id, d]));
 
-    const statsOf = (list: any[]) => { const live = list.filter((m) => m.status !== 'excluded'); return {
-      eligible: live.length, active: list.filter((m) => m.status === 'active').length,
-      sent: list.reduce((a, m) => a + (m.emails_sent || 0), 0),
-      replies: list.filter((m) => m.last_reply_at).length,
-      awaiting: 0, positive: list.filter((m) => m.last_reply_at && POSITIVE.has(m.reply_category)).length,
-      negative: list.filter((m) => m.last_reply_at && NEGATIVE.has(m.reply_category)).length, ready: list.filter((m) => m.status === 'ready').length,
-    }; };
+    const folderToWf = new Map<string, string[]>();
+    for (const w of wfFlows) if (w.folder) folderToWf.set(w.folder, [...(folderToWf.get(w.folder) || []), w.id]);
+    const wfPeopleByFlow = new Map<string, any[]>();
+    for (const p of wfPeople) { const a = wfPeopleByFlow.get(p.workflow_id) || []; a.push(p); wfPeopleByFlow.set(p.workflow_id, a); }
+    const wfSentByFlow = new Map<string, number>();
+    for (const h of wfHistory) wfSentByFlow.set(h.workflow_id, (wfSentByFlow.get(h.workflow_id) || 0) + 1);
+    const wfRepliedByFlow = new Map<string, number>();
+    for (const p of wfPeople) if (p.status === 'replied' || p.status === 'opted_out') wfRepliedByFlow.set(p.workflow_id, (wfRepliedByFlow.get(p.workflow_id) || 0) + 1);
+
+    const statsOf = (list: any[], folder?: string) => {
+      const live = list.filter((m) => m.status !== 'excluded');
+      let active = list.filter((m) => m.status === 'active').length;
+      let sent = list.reduce((a, m) => a + (m.emails_sent || 0), 0);
+      let replies = list.filter((m) => m.last_reply_at).length;
+      if (folder) {
+        const wfIds = folderToWf.get(folder) || [];
+        for (const wid of wfIds) {
+          const pp = wfPeopleByFlow.get(wid) || [];
+          active = Math.max(active, pp.filter((p) => p.status === 'active').length);
+          sent = Math.max(sent, wfSentByFlow.get(wid) || 0);
+          replies = Math.max(replies, wfRepliedByFlow.get(wid) || 0);
+        }
+      }
+      return {
+        eligible: live.length, active, sent, replies,
+        awaiting: 0, positive: list.filter((m) => m.last_reply_at && POSITIVE.has(m.reply_category)).length,
+        negative: list.filter((m) => m.last_reply_at && NEGATIVE.has(m.reply_category)).length, ready: list.filter((m) => m.status === 'ready').length,
+      };
+    };
     const stage = (m: any) => /^stage_/.test(m.sequence);
-    const stats: Record<string, any> = { offer: statsOf(allMerchants.filter((m) => !['statements', 'renewal', LENDER_OUTREACH_KEY].includes(m.sequence) && !stage(m))), statements: statsOf(allMerchants.filter((m) => m.sequence === 'statements')),
-      renewal: statsOf(allMerchants.filter((m) => m.sequence === 'renewal')), stages: statsOf(allMerchants.filter(stage)),
-      [LENDER_OUTREACH_KEY]: statsOf(allMerchants.filter((m) => m.sequence === LENDER_OUTREACH_KEY)) };
-    for (const sq of STAGE_SEQS) stats[sq.key] = statsOf(allMerchants.filter((m) => m.sequence === sq.key));
+    const stats: Record<string, any> = { offer: statsOf(allMerchants.filter((m) => !['statements', 'renewal', LENDER_OUTREACH_KEY].includes(m.sequence) && !stage(m)), 'offer'), statements: statsOf(allMerchants.filter((m) => m.sequence === 'statements'), 'statements'),
+      renewal: statsOf(allMerchants.filter((m) => m.sequence === 'renewal'), 'renewal'), stages: statsOf(allMerchants.filter(stage)),
+      [LENDER_OUTREACH_KEY]: statsOf(allMerchants.filter((m) => m.sequence === LENDER_OUTREACH_KEY), LENDER_OUTREACH_KEY) };
+    for (const sq of STAGE_SEQS) stats[sq.key] = statsOf(allMerchants.filter((m) => m.sequence === sq.key), sq.key);
 
     const seqCounts: Record<string, number> = {};
     for (const m of allMerchants) {
