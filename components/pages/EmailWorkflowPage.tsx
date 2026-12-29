@@ -16,7 +16,7 @@ import { PERSON, saveFill, splitWait, STATUS, UNITS, waitText, wfGet, wfPost, ty
 
 const when = (t: string) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
-const clean = (s: any): WfStep => ({ id: s.id, kind: s.kind, subject: s.subject, body: s.body, wait_minutes: s.wait_minutes, workdays: !!s.workdays });
+const clean = (s: any): WfStep => ({ id: s.id, kind: s.kind, subject: s.subject, body: s.body, wait_minutes: s.wait_minutes, workdays: !!s.workdays, wait_until: s.wait_until || undefined });
 /** The 7 emails of a folder and the workdays between them, as new steps (nothing is saved yet). */
 const fromTemplates = (folder: string): WfStep[] => templateSteps(folder).map((s) => ({ ...s, id: crypto.randomUUID() }));
 
@@ -132,7 +132,7 @@ export function EmailWorkflowPage({ id: given = '', folder, onDirty, stamp = 0 }
                   <label>Subject<input value={step.subject} maxLength={200} onChange={(e) => edit({ subject: e.target.value })} /></label>
                   <label>Text<textarea value={step.body} maxLength={10000} style={{ height: 240 }} onChange={(e) => edit({ body: e.target.value })} /></label>
                   <p className="mute" style={{ margin: 0, fontSize: 13 }}>{isExact(step.body) ? 'Goes out word for word. {FIRST-NAME}, {BUSINESS}, {LENDER} and the [brackets] are filled in for each person.' : '“Hi (first name),” and the Allstate signature are added by themselves.'}</p>
-                </> : step.kind === 'wait' ? <WaitEdit minutes={step.wait_minutes} workdays={!!step.workdays} set={(m, w) => edit({ wait_minutes: m, workdays: w })} />
+                </> : step.kind === 'wait' ? <WaitEdit minutes={step.wait_minutes} workdays={!!step.workdays} waitUntil={step.wait_until} set={(m, w, u) => edit({ wait_minutes: m, workdays: w, wait_until: u })} />
                   : <p style={{ margin: 0 }}>Anyone who reaches this step leaves the workflow. Steps after it are not run.</p>}
                 <div className="row">
                   <button className="btn sm" disabled={at <= 0} onClick={() => move(-1)}>↑ Move up</button>
@@ -172,15 +172,34 @@ export function EmailWorkflowPage({ id: given = '', folder, onDirty, stamp = 0 }
   );
 }
 
-const WORKDAY = -1; // the unit "workdays": days, Monday to Friday
-function WaitEdit({ minutes, workdays, set }: { minutes: number; workdays: boolean; set: (m: number, workdays: boolean) => void }) {
+const WORKDAY = -1;
+type WaitMode = 'duration' | 'until';
+function WaitEdit({ minutes, workdays, waitUntil, set }: { minutes: number; workdays: boolean; waitUntil?: string; set: (m: number, workdays: boolean, waitUntil?: string) => void }) {
+  const [mode, setMode] = useState<WaitMode>(waitUntil ? 'until' : 'duration');
   const [unit, setUnit] = useState(workdays ? WORKDAY : splitWait(minutes)[1]);
   const [n, setN] = useState(String(minutes / (workdays ? 1440 : unit) || ''));
-  const put = (v: string, u: number) => { setN(v); setUnit(u); set(Math.min(525600, Math.max(0, u === WORKDAY ? Math.round(+v || 0) * 1440 : Math.round((+v || 0) * u))), u === WORKDAY); };
+  const [time, setTime] = useState(waitUntil || '10:00');
+  const [wd, setWd] = useState(workdays);
+  const putDuration = (v: string, u: number) => { setN(v); setUnit(u); set(Math.min(525600, Math.max(0, u === WORKDAY ? Math.round(+v || 0) * 1440 : Math.round((+v || 0) * u))), u === WORKDAY, undefined); };
+  const putUntil = (t: string, w: boolean) => { setTime(t); setWd(w); set(0, w, t); };
+  const switchMode = (m: WaitMode) => { setMode(m); if (m === 'duration') { putDuration(n || '1', unit); } else { putUntil(time, wd); } };
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-      <label>Wait for<input type="number" min={1} value={n} onChange={(e) => put(e.target.value, unit)} /></label>
-      <label>Unit<select value={unit} onChange={(e) => put(n, +e.target.value)}>{UNITS.map(([t, m]) => <option key={t} value={m}>{t}</option>)}<option value={WORKDAY}>workdays</option></select></label>
+    <div style={{ display: 'grid', gap: 10 }}>
+      <div className="row" style={{ gap: 6 }}>
+        <button className={'chip' + (mode === 'duration' ? ' on' : '')} onClick={() => switchMode('duration')}>Duration</button>
+        <button className={'chip' + (mode === 'until' ? ' on' : '')} onClick={() => switchMode('until')}>Wait until</button>
+      </div>
+      {mode === 'duration' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <label>Wait for<input type="number" min={1} value={n} onChange={(e) => putDuration(e.target.value, unit)} /></label>
+          <label>Unit<select value={unit} onChange={(e) => putDuration(n, +e.target.value)}>{UNITS.map(([t, m]) => <option key={t} value={m}>{t}</option>)}<option value={WORKDAY}>workdays</option></select></label>
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <label>Time (EST)<input type="time" value={time} onChange={(e) => putUntil(e.target.value, wd)} /></label>
+          <label style={{ display: 'flex', alignItems: 'end', gap: 8, paddingBottom: 4 }}><input type="checkbox" checked={wd} onChange={(e) => putUntil(time, e.target.checked)} /> Weekdays only</label>
+        </div>
+      )}
     </div>
   );
 }
@@ -193,7 +212,7 @@ function People({ d, busy, onAdd, onRemove }: { d: any; busy: boolean; onAdd: ()
   const n = new Map<string, number>(d.steps.map((s: any, i: number) => [s.id, i + 1])), byId = new Map<string, any>(d.steps.map((s: any) => [s.id, s]));
   const rows = d.people.filter((p: any) => (p.name + ' ' + p.business + ' ' + p.email + ' ' + (p.deal_code || '')).toLowerCase().includes(q.toLowerCase()));
   const canGo = (p: any) => ['active', 'failed'].includes(p.status), sel = d.people.filter((p: any) => picked.has(p.id) && canGo(p)).map((p: any) => p.id);
-  const stepText = (p: any) => { const s = byId.get(p.step_id); return !s ? '—' : `${n.get(s.id)}. ${s.kind === 'email' ? s.subject || 'Email' : s.kind === 'wait' ? waitText(s.wait_minutes, s.workdays) : 'Remove from Workflow'}`; };
+  const stepText = (p: any) => { const s = byId.get(p.step_id); return !s ? '—' : `${n.get(s.id)}. ${s.kind === 'email' ? s.subject || 'Email' : s.kind === 'wait' ? waitText(s.wait_minutes, s.workdays, s.wait_until) : 'Remove from Workflow'}`; };
   // what they get next and when: the end of a wait, or the next run
   const next = (p: any) => (p.status !== 'active' || !p.step_id ? p.note || '—' : d.workflow.status !== 'active' ? 'Not running' : Date.parse(p.due_at) > Date.now() ? when(p.due_at) : 'Next run (within 15 min)');
   return (

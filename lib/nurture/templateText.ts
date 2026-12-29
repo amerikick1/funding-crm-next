@@ -274,9 +274,9 @@ A lot has changed since then. We have added new lenders to our network and are s
 If your business could use additional working capital, we would love the chance to work with you again. All we need to get started is your last 3 months of business bank statements so we can see what is available for you right now.
 Just reply to this email with your statements and we will take it from there. No commitment, just a quick look to see what we can do.
 Best,
-Patrick Stuart
+Alex Davydov
 Allstate Fund Pros
-(516) 321-0910
+(646) 342-8998
 Day 3: Quick Question, {FIRST-NAME}
 Hi {FIRST-NAME},
 I wanted to follow up on my last email. I know it has been a while, but I wanted to make sure it did not get lost in your inbox.
@@ -288,44 +288,44 @@ If you are open to it, just send over:
 
 That is all we need to pull some options together. No pressure at all, just wanted to make sure you knew the door is open.
 Best,
-Patrick Stuart
+Alex Davydov
 Allstate Fund Pros
-(516) 321-0910
+(646) 342-8998
 Day 6: Still Thinking About It?
 Hi {FIRST-NAME},
 I completely understand if the timing is not right. Business owners are busy, and funding is not always top of mind until you need it.
 I just wanted to let you know that if anything comes up, whether it is a slow season, an unexpected expense, an opportunity to expand, or just some extra cash flow to stay ahead, we can usually move pretty quickly once we have your bank statements.
 Reply anytime and we will pick it right up.
 Best,
-Patrick Stuart
+Alex Davydov
 Allstate Fund Pros
-(516) 321-0910
+(646) 342-8998
 Day 10: A Lot Has Changed Since We Last Worked Together
 Hi {FIRST-NAME},
 Since we last helped {BUSINESS}, we have brought on several new lenders with different programs. Some offer longer terms, some do higher amounts, and some have lower payments than what was available before.
 If you are curious what your business might qualify for today, send us your last 3 months of bank statements and we will run the numbers. No obligation.
 Best,
-Patrick Stuart
+Alex Davydov
 Allstate Fund Pros
-(516) 321-0910
+(646) 342-8998
 Day 15: Would a Quick Call Be Easier?
 Hi {FIRST-NAME},
 I know emails can pile up, so I wanted to offer another option. If it is easier, we can do a quick 5-minute call and I can walk you through what is available for {BUSINESS} right now.
 Just reply with a good time to chat, or send your latest bank statements and we will put some numbers together for you.
 Either way, happy to help whenever the timing is right.
 Best,
-Patrick Stuart
+Alex Davydov
 Allstate Fund Pros
-(516) 321-0910
+(646) 342-8998
 Day 21: Last Note From Me for Now
 Hi {FIRST-NAME},
 This will be my last email for now. I do not want to crowd your inbox.
 If your business ever needs working capital down the road, whether it is next week or next year, just reply to this email. We will still have your file on hand and can get things moving quickly.
 Wishing you and {BUSINESS} all the best.
 Best,
-Patrick Stuart
+Alex Davydov
 Allstate Fund Pros
-(516) 321-0910
+(646) 342-8998
 9. New Lender Outreach
 Day 1: Introducing Allstate Fund Pros
 Hi {FIRST-NAME},

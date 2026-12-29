@@ -4,9 +4,9 @@
 // optional sections (bullets or label/value rows), numbered next steps, signature and a small footer.
 // Everything is inline-styled so Gmail and Outlook show it the same. A plain-text copy goes with it.
 
-export const SIGNER = 'Patrick Stuart';
+export const SIGNER = 'Alex Davydov';
 export const COMPANY = 'Allstate Fund Pros';
-export const PHONE = '(516) 321-0910';
+export const PHONE = '(646) 342-8998';
 
 export type Row = { icon?: string; label: string; value: string };
 export type Section = { icon?: string; title: string; bullets?: string[]; rows?: Row[] };

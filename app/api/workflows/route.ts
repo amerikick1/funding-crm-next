@@ -207,7 +207,8 @@ export async function POST(req: Request) {
         const steps = (Array.isArray(b.steps) ? b.steps : []).map((s: any) => {
           if (!['email', 'wait', 'remove'].includes(s?.kind)) throw new HttpError(400, 'Unknown step.');
           return { id: id(s.id), kind: s.kind, subject: s.kind === 'email' ? String(s.subject || '').slice(0, 200) : '', body: s.kind === 'email' ? String(s.body || '').slice(0, 10000) : '',
-            wait_minutes: s.kind === 'wait' ? Math.max(0, Math.min(525600, Math.round(+s.wait_minutes || 0))) : 0, workdays: s.kind === 'wait' && !!s.workdays };
+            wait_minutes: s.kind === 'wait' ? Math.max(0, Math.min(525600, Math.round(+s.wait_minutes || 0))) : 0, workdays: s.kind === 'wait' && !!s.workdays,
+            wait_until: s.kind === 'wait' && s.wait_until ? String(s.wait_until).slice(0, 5) : null };
         });
         if (steps.some((s: any) => s.workdays) && (await db.from('email_workflow_steps').select('workdays').limit(1)).error) throw new HttpError(409, WORKDAYS);
         if ((must(await db.from('email_workflows').select('status').eq('workspace_id', ws).eq('id', id(b.id)).limit(1)) as any[])[0]?.status === 'active') await checkBrackets(db, ws, steps);
