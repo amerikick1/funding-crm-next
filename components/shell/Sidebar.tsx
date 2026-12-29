@@ -93,13 +93,13 @@ export function Sidebar() {
             {it('dialer', 'Dialer', 'dialer', b.dialer)}
             {it('marketing', 'Marketing', 'marketing')}
             {it('social-media', 'Social media', 'marketing')}
-            {session?.role === 'owner' ? it('nurture', 'Nurture Sequence', 'marketing') : null}
             {it('contacts', 'Contacts', 'leads')}
             {it('calendar', 'Calendar', 'tasks')}
             {canMoney(session) ? it('commissions', 'Commissions', 'commissions') : null}
             {it('reports', 'Reports', 'reports')}
-            <div className="grp">Workflows</div>
+            <div className="grp">Automations</div>
             {it('workflows', 'Automations', 'workflows')}
+            {session?.role === 'owner' ? it('nurture', 'Nurture Sequence', 'marketing') : null}
             {it('runs', 'Run log', 'runs')}
             {it('dlq', 'Dead letters', 'dlq', b.dlq)}
             {it('changes', 'Version control', 'runs')}
