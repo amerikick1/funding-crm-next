@@ -12,6 +12,8 @@ import { leaveFolders } from './leave';
 import { savedFill, textFor } from './personal';
 
 export const PER_RUN = 25;
+const SEND_INTERVAL_MS = 6_000; // 10 emails per minute max
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const must = <T,>(r: { data: T; error: any }, what: string): T => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
 /** The tables are not in the database yet (the SQL file was not run). */
@@ -145,6 +147,7 @@ async function pass(sb: any, ws: string, getToken: () => Promise<string>, stopAt
       }
       must(await sb.rpc('email_workflow_result', { p_history: j.history_id, p_result: 'sent', p_message: r.id, p_thread: r.threadId, p_error: '' }), 'result');
       sent++;
+      if (tried < PER_RUN) await sleep(SEND_INTERVAL_MS);
     }
   }
   return { sent, joined, left, ...replies, errors };

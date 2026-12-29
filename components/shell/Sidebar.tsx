@@ -99,9 +99,6 @@ export function Sidebar() {
             {it('reports', 'Reports', 'reports')}
             <div className="grp">Automations</div>
             {it('workflows', 'Workflows', 'workflows')}
-            {session?.role === 'owner' ? it('nurture', 'Email Sequences', 'marketing') : null}
-            {it('runs', 'Run log', 'runs')}
-            {it('dlq', 'Dead letters', 'dlq', b.dlq)}
             {it('changes', 'Version control', 'runs')}
             <div className="grp">Spaces</div>
             {crm.c.PRODUCTS.map((p, i) => {
