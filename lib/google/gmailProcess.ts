@@ -130,6 +130,16 @@ export async function processInbox(sb: Sb, ws: string, memberId: string, token: 
         let deal = deals.find((d) => d.code === c.deal) || null;
         const pdfs = m.files.filter((f) => !NOT_A_DOC.test(f.name)); // every kind of file; the ones that cannot be read are reported
         if (!deal && c.new_business) { const k = nameKeys(c.new_business, c.new_dba); deal = deals.find((d) => nameKeys(d.business, d.dba).some((x) => k.includes(x))) || null; }
+        // fallback: AI missed the deal — try matching the business name from the email subject against the deals list
+        if (!deal && kind !== 'other') {
+          const subj = m.subject.replace(/^(re|fw[d]?)\s*:\s*/gi, '');
+          const sm = subj.match(/^(?:New submission:\s*)?(.+?)(?:\s*-\s*\$[\d,.]+[KkMm]?\s*$|\s*$)/);
+          if (sm) {
+            const sk = key(sm[1]);
+            const matches = sk ? deals.filter((d) => key(d.business) === sk || (d.dba && key(d.dba) === sk)) : [];
+            if (matches.length === 1) deal = matches[0];
+          }
+        }
         // a "PSF | BUSINESS NAME" email from the team: the signed amount goes on that lender's funding (needs no AI; read once)
         try { const p = await psfEmail(sb, ws, m, deals, deal); if (p) ch.did.push(p); } catch (e) { out.errors.push(`PSF ${m.subject}: ${(e as Error).message}`); await tellErrors(sb, ws, 'PSF email', [`${m.subject}: ${(e as Error).message}`], deal); }
         const papers = kind === 'application' || kind === 'documents', auto = c.automatic === true || isAutoReply(m.from, m.subject, m.text);
