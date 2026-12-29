@@ -98,8 +98,8 @@ export function Sidebar() {
             {canMoney(session) ? it('commissions', 'Commissions', 'commissions') : null}
             {it('reports', 'Reports', 'reports')}
             <div className="grp">Automations</div>
-            {it('workflows', 'Automations', 'workflows')}
-            {session?.role === 'owner' ? it('nurture', 'Nurture Sequence', 'marketing') : null}
+            {it('workflows', 'Workflows', 'workflows')}
+            {session?.role === 'owner' ? it('nurture', 'Email Sequences', 'marketing') : null}
             {it('runs', 'Run log', 'runs')}
             {it('dlq', 'Dead letters', 'dlq', b.dlq)}
             {it('changes', 'Version control', 'runs')}
