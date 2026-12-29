@@ -173,7 +173,32 @@ export async function POST(req: Request) {
       for (const item of items) {
         if (item.action !== 'repair' || !item.update || !item.submission) continue;
         try {
-          const { error: subErr } = await db(sb).from('submissions').update(item.update).eq('id', item.submission.id);
+          // re-read the submission to avoid stale snapshots when multiple emails target the same deal+lender
+          const { data: freshRows } = await db(sb).from('submissions').select('id, status, note, extra').eq('id', item.submission.id).limit(1);
+          const fresh = freshRows?.[0];
+          if (!fresh) { item.action = 'error'; item.reason = 'submission disappeared'; stats.errors++; continue; }
+          const freshEx = { ...(fresh.extra || {}) };
+          // re-check sentProof
+          if (item.kind === 'submission_sent' && freshEx.sentProof) {
+            item.action = 'skip'; item.reason = 'sentProof already set (by earlier repair in this batch)'; stats.matched--; stats.alreadySet++; continue;
+          }
+          // re-check final status
+          if (item.kind === 'lender_reply' && freshEx.gmailStatus && (freshEx.gmailStatus === 'Approved' || freshEx.gmailStatus === 'Declined')) {
+            item.action = 'skip'; item.reason = `gmailStatus already final ("${freshEx.gmailStatus}") after earlier repair`; stats.matched--; stats.alreadySet++; continue;
+          }
+          // rebuild the update from fresh data
+          const upd: any = { extra: { ...freshEx } };
+          if (item.update!.extra?.sentProof) upd.extra.sentProof = item.update!.extra.sentProof;
+          if (item.update!.extra?.gmailAt) upd.extra.gmailAt = item.update!.extra.gmailAt;
+          if (item.update!.extra?.gmailStatus) upd.extra.gmailStatus = item.update!.extra.gmailStatus;
+          if (item.update!.extra?.gmail) upd.extra.gmail = item.update!.extra.gmail;
+          if (item.update!.status && !isRegression(fresh.status, item.update!.status)) upd.status = item.update!.status;
+          // append note line to the FRESH note, not the stale snapshot
+          const emailDate = item.payloadDate ? new Date(item.payloadDate).getTime() : 0;
+          const line = `${stamp(emailDate || Date.now())} — ${String(item.payloadNote || item.subject).slice(0, 400)} (Gmail)`;
+          if (!(fresh.note || '').includes(line)) upd.note = (fresh.note ? fresh.note + '\n' : '') + line;
+
+          const { error: subErr } = await db(sb).from('submissions').update(upd).eq('id', item.submission.id);
           if (subErr) { item.action = 'error'; item.reason = `submission update failed: ${subErr.message}`; stats.errors++; continue; }
           const { error: sugErr } = await db(sb).from('email_suggestions')
             .update({ deal_id: item.matchedDeal!.id, status: 'approved', decided_at: new Date().toISOString(), updated_at: new Date().toISOString() })
