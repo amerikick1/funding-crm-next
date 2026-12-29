@@ -242,6 +242,31 @@ export async function POST(req: Request) {
         const ids = (Array.isArray(b.people) ? b.people : []).slice(0, 1000).map(id);
         return Response.json({ removed: must({ ...(await db.rpc('email_workflow_stop', { p_ws: ws, p_people: ids, p_status: 'removed', p_note: 'Removed by hand', p_actor: memberId })) }) });
       }
+      case 'bulk_enroll': {
+        const f = folder(b.folder), wf = await flowOf(db, ws, f);
+        if (!wf) throw new HttpError(400, 'No workflow for this folder.');
+        const all: any[] = [];
+        for (let off = 0; ; off += 500) {
+          const { data, error } = await db.from('nurture_merchants').select('email, contact_name, business, phone, deal_id')
+            .eq('workspace_id', ws).eq('sequence', f).neq('status', 'excluded')
+            .in('status', ['not_started','drafts_ready','active','no_response'])
+            .not('excluded_reason', 'neq', '').order('id').range(off, off + 499);
+          if (error) throw new Error(error.message);
+          if (!data?.length) break;
+          all.push(...data);
+        }
+        const people = all.filter((m) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(String(m.email).trim().toLowerCase()))
+          .map((m) => ({ email: String(m.email).trim().toLowerCase(), name: m.contact_name || '', business: m.business || '', phone: m.phone || '', deal_id: m.deal_id || '' }));
+        if (!people.length) return Response.json({ added: 0, back: 0, alreadyIn: 0, finished: 0, blocked: [] });
+        const batch = 200;
+        let totalAdded = 0, totalBack = 0, totalIn = 0, totalDone = 0, allBlocked: any[] = [];
+        for (let i = 0; i < people.length; i += batch) {
+          const r = must(await db.rpc('email_workflow_add', { p_ws: ws, p_workflow: wf, p_people: people.slice(i, i + batch), p_actor: memberId })) as any;
+          totalAdded += r.added || 0; totalBack += r.back || 0; totalIn += r.alreadyIn || 0; totalDone += r.finished || 0;
+          if (r.blocked?.length) allBlocked.push(...r.blocked);
+        }
+        return Response.json({ added: totalAdded, back: totalBack, alreadyIn: totalIn, finished: totalDone, blocked: allBlocked });
+      }
       default: throw new HttpError(400, 'Unknown action');
     }
   } catch (e) { return fail(e); }
