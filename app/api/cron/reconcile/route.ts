@@ -7,6 +7,7 @@ export const maxDuration = 120;
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
+  console.log('[reconcile] hit', new Date().toISOString());
   const want = process.env.CRON_SECRET;
   if (want && req.headers.get('authorization') !== `Bearer ${want}`) return new Response('not allowed', { status: 403 });
   const sb = adminClient();
