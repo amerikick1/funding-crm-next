@@ -47,85 +47,66 @@ Hi {FIRST-NAME},
 I haven't heard back, so this is my last follow-up for now. If you want to pick this up later, reply here. We may need newer bank statements, and the terms could be different.
 Wishing you and {BUSINESS} a good season ahead.
 2. Get bank statements
-Day 1: What we need to review {BUSINESS}
+Day 1: We Need Your Bank Statements to Move Forward
 Hi {FIRST-NAME},
-To see what funding {BUSINESS} may qualify for, we need your last [3] months of business bank statements.
-Upload them here: [Upload link]
-Please send the full PDFs from your bank, with every page included.
-Day 3: Why we ask for bank statements
+We are working on funding for {BUSINESS} and need your last 3 months of business bank statements to move forward.
+Please reply to this email with the full PDF statements from your bank. Once we have them, we can start reviewing your file right away.
+Day 1: Quick Reminder - Bank Statements Needed
 Hi {FIRST-NAME},
-It's fair to ask why we need your statements. They show your deposits, balances and current payments, so we can look for an amount your business can realistically afford.
-You can upload them here: [Upload link]
-Any concerns about sharing them? Reply and I'll answer.
-Day 5: How to download your statements
+Just following up on my earlier email. We still need your last 3 months of bank statements for {BUSINESS} so we can review your file.
+Reply to this email with the statements attached and we will get started.
+Day 1: We Are Ready to Review {BUSINESS} - Just Need Statements
 Hi {FIRST-NAME},
-With most banks, this takes a few minutes:
-
-1. Log in on a computer
-2. Open your business checking account
-3. Choose "Statements" or "Documents"
-4. Download the last [3] months as PDFs
-5. Upload them here: [Upload link]
-
-If you get stuck, tell me which bank you use and I'll try to help.
-Day 7: What are you hoping to fund?
+Your file is next in line for review, but we cannot proceed without your bank statements. Please send your last 3 months of business bank statements by replying to this email.
+We want to get your options in front of you as soon as possible.
+Day 2: Checking In - Have You Had a Chance to Pull Your Statements?
 Hi {FIRST-NAME},
-Is the funding for inventory, payroll, equipment or something else? Knowing the goal helps me look for the right fit.
-Reply with a line or two, and attach your statements if you have them handy.
-Day 9: What happens after you send them
+I wanted to check in and see if you have been able to pull together your bank statements. Most banks let you download them in a few minutes from your online banking.
+Reply with your last 3 months attached and we will take it from there.
+Day 2: Your Review Is on Hold Until We Receive Your Statements
 Hi {FIRST-NAME},
-Here's what to expect once we have your statements:
-
-1. We review your deposits and balances
-2. I contact you if anything is unclear
-3. We go over any options you qualify for
-
-You're not committed to anything by sending them. Upload here: [Upload link]
-Day 11: Is something holding you up?
+Just wanted to let you know that your funding review for {BUSINESS} is currently on hold because we have not received your bank statements yet.
+Send your last 3 months of business bank statements by replying to this email, and we can pick things back up right away.
+Day 2: We Do Not Want You to Miss Out, {FIRST-NAME}
 Hi {FIRST-NAME},
-Are you missing a statement, short on time or unsure about funding? Let me know which one it is. If you only have some of the months, send those and we'll sort out the rest.
-Day 14: Should I close your request?
+We have been seeing strong offers come through for businesses like yours, and I do not want {BUSINESS} to miss the window.
+All we need is your last 3 months of bank statements. Reply to this email with them attached.
+Day 3: Still Waiting on Your Statements for {BUSINESS}
 Hi {FIRST-NAME},
-I haven't received your statements, so I'll stop following up for now. If you'd still like a review, your link is here: [Upload link]
-You can also reply "later" and I'll check in next month.
+We still have not received your bank statements. Without them, we cannot move your file forward or give you any numbers.
+Please reply with your last 3 months of business bank statements so we can review your options.
+Day 3: Need Help Getting Your Statements?
+Hi {FIRST-NAME},
+Sometimes downloading bank statements can be tricky. If you are having trouble finding them or are not sure what to send, just reply and let me know which bank you use. I can try to point you in the right direction.
+Day 3: A Quick Reply Is All We Need
+Hi {FIRST-NAME},
+Even if you are not sure about moving forward yet, sending your statements does not commit you to anything. We just review the numbers and show you what is available.
+Reply with your last 3 months attached, and there is no obligation.
+Day 4: Your File Is Still Open, {FIRST-NAME}
+Hi {FIRST-NAME},
+Your funding file for {BUSINESS} is still open on our end, but we have not been able to move forward without your bank statements.
+If you are still interested, reply with your last 3 months of statements and we will get right on it.
+Day 4: We Have Lenders Ready to Review Your File
+Hi {FIRST-NAME},
+We have lenders standing by that work with businesses like {BUSINESS}, but they all require bank statements before they can make an offer.
+Send your last 3 months by replying to this email and we can start getting quotes.
+Day 4: Is There Something Holding You Back?
+Hi {FIRST-NAME},
+I have reached out a few times about your bank statements and wanted to check if something is holding you back. Whether it is timing, questions about the process, or anything else, just reply and let me know.
+I am here to help however I can.
+Day 5: Last Day - We Are Closing Files This Week
+Hi {FIRST-NAME},
+We are wrapping up open files this week, and yours for {BUSINESS} is one of them. If you are still interested in seeing what funding options are available, please send your bank statements today.
+Reply with your last 3 months attached.
+Day 5: Final Reminder for {BUSINESS}
+Hi {FIRST-NAME},
+This is my second to last email about your bank statements. If you would like us to review your file, reply today with your last 3 months of business bank statements.
+If the timing is not right, no problem at all.
+Day 5: Closing Your File for Now
+Hi {FIRST-NAME},
+I have not received your statements, so I am going to close your file for now. If you decide you want to explore funding later, just reply to this email with your bank statements and we will reopen it.
+Wishing {BUSINESS} all the best.
 3. Missing Bank Statements
-Day 1: Your file is missing bank statements
-Hi {FIRST-NAME},
-We've started your file for {BUSINESS}, but we can't move it forward without these statements: [Missing months].
-Please upload the full PDFs here: [Upload link]
-Day 3: Still needed: [Missing months]
-Hi {FIRST-NAME},
-Your file is on hold until we have your statements for [Missing months]. Already sent them? Reply and let me know, and I'll look for them.
-Otherwise, upload them here: [Upload link]
-Day 5: A quick check before you upload
-Hi {FIRST-NAME},
-These are the usual reasons statements get sent back:
-
-* Pages are missing, even blank ones
-* They're screenshots instead of PDFs
-* They're from a personal account
-* The business name or account number is cut off
-
-If yours look good, upload them here: [Upload link]
-Day 7: Can I help you get these?
-Hi {FIRST-NAME},
-If you're having trouble getting your statements, your bank can usually send copies, and your bookkeeper may already have them.
-Would a quick call help? Reach me at [Phone].
-Day 9: Your file is still on hold
-Hi {FIRST-NAME},
-We're still waiting for [Missing months]. Once they're in, we can continue the review. If your statements get too old, we may have to ask for newer ones.
-Upload here: [Upload link]
-Day 11: Do you still want us to review your file?
-Hi {FIRST-NAME},
-Reply with whichever fits:
-
-* Sending: you'll upload them this week
-* Help: you need a hand
-* Stop: you no longer need funding
-
-Day 14: Closing your file for now
-Hi {FIRST-NAME},
-We didn't receive the missing statements, so I'm closing your file for now. If you still want funding, send them whenever you're ready and I'll ask to have it reopened: [Upload link]
 4. Offer Not Accepted
 Day 1: Thanks for considering our offer
 Hi {FIRST-NAME},

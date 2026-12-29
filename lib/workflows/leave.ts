@@ -7,6 +7,7 @@ import { isStageSeq, stageStop } from '@/lib/nurture/stages';
 import { statementsArrived } from '@/lib/nurture/statements';
 import { docStatus } from '@/lib/alerts/docCheck';
 import { allRows } from './engine';
+import { sendSlack } from '@/lib/alerts/slack';
 
 const must = <T,>(r: { data: T; error: any }, what: string): T => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
 export const FROM_FOLDER = 'From the folder'; // written by email_workflow_sync
@@ -64,7 +65,13 @@ export async function leaveFolders(sb: any, ws: string): Promise<number> {
     const w = flows.get(p.workflow_id);
     if (w.campaign) {
       const why = await whyLeaveCampaign(sb, w.campaign, p);
-      if (why) left += must(await sb.rpc('email_workflow_stop', { p_ws: ws, p_people: [p.id], p_status: 'stopped', p_note: why, p_actor: null }), 'stop') as number;
+      if (why) {
+        left += must(await sb.rpc('email_workflow_stop', { p_ws: ws, p_people: [p.id], p_status: 'stopped', p_note: why, p_actor: null }), 'stop') as number;
+        if (why.startsWith('Bank statements received')) {
+          const d = p.deal_id ? (await sb.from('deals').select('code, business, contact_name').eq('id', p.deal_id).maybeSingle()).data : null;
+          sendSlack(sb, ws, `📄 Bank statements received!\n*${d?.contact_name || p.email}* (${d?.business || ''}) submitted their bank statements.\nDeal: ${d?.code || p.deal_id || 'unknown'}`).catch(() => {});
+        }
+      }
       return;
     }
     if (how.get(p.id) !== FROM_FOLDER) return; // added by hand: stays until someone removes them
@@ -72,7 +79,12 @@ export async function leaveFolders(sb: any, ws: string): Promise<number> {
     const why: string[] = [];
     // someone with two deals here stays while one of them still belongs
     for (const m of mine) { const w = await whyLeave(sb, ws, { ...m, started_at: m.started_at || p.created_at }); if (!w) return; why.push(w); }
-    left += must(await sb.rpc('email_workflow_stop', { p_ws: ws, p_people: [p.id], p_status: 'stopped', p_note: (why[0] || 'Not in this folder any more').slice(0, 300), p_actor: null }), 'stop') as number;
+    const note = (why[0] || 'Not in this folder any more').slice(0, 300);
+    left += must(await sb.rpc('email_workflow_stop', { p_ws: ws, p_people: [p.id], p_status: 'stopped', p_note: note, p_actor: null }), 'stop') as number;
+    if (note.startsWith('Bank statements received')) {
+      const d = p.deal_id ? (await sb.from('deals').select('code, business, contact_name').eq('id', p.deal_id).maybeSingle()).data : null;
+      sendSlack(sb, ws, `📄 Bank statements received!\n*${d?.contact_name || p.email}* (${d?.business || ''}) submitted their bank statements.\nDeal: ${d?.code || p.deal_id || 'unknown'}`).catch(() => {});
+    }
   };
   for (let i = 0; i < due.length; i += 10) await Promise.all(due.slice(i, i + 10).map(check));
   return left;
