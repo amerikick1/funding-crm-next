@@ -82,7 +82,8 @@ export function LenderLinkPage({ arg }: { arg: string }) {
             <Select name="decision" label="Decision" items={['Approved', 'Declined', 'In review']} val={s.status === 'Submitted' ? 'Approved' : s.status} />
             <Field name="amount" label="Offer amount ($)" val={d.amount} type="number" min="0" />
             <Field name="factor" label="Factor rate" val={mca ? 1.3 : 1.12} type="number" step="0.001" min="1" />
-            <Field name="term" label="Term (months)" val={mca ? 9 : 24} type="number" step="any" min="0.5" />
+            <Field name="term" label="Term" val={mca ? 9 : 24} type="number" step="any" min="0.5" />
+            <Select name="unit" label="Term unit" items={[['days', 'Days (payments)'], ['weeks', 'Weeks'], ['months', 'Months']]} val={mca ? 'days' : 'months'} />
             <Select name="freq" label="Payment frequency" items={['Daily', 'Weekly', 'Monthly']} val={mca ? 'Daily' : 'Monthly'} />
             <Field name="points" label="Broker points (%)" val={l.points} type="number" step="0.25" min="0" />
             <Text name="note" label="Note to the broker" val={s.note || ''} />
