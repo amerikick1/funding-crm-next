@@ -35,7 +35,7 @@ export function workflowEmail(name: string, subject: string, body: string): Emai
   let text = String(body || '').replace(/\r/g, '').trim();
   text = text.replace(/^(hi|hello|hey|dear)\b[^\n]{0,60}\n+/i, '');
   const lines = text.split('\n');
-  while (lines.length > 1 && /^(thanks,?|thank you,?|best,?|patrick( stuart)?|allstatefundpros|allstate fund pros|)$/i.test(lines[lines.length - 1].trim())) lines.pop();
+  while (lines.length > 1 && /^(thanks,?|thank you,?|best,?|patrick( stuart)?|aleksandr( davydov)?|allstatefundpros|allstate fund pros|)$/i.test(lines[lines.length - 1].trim())) lines.pop();
   return { kicker: 'Follow-up', title: subject, greeting: `Hi ${first || 'there'},`, paragraphs: lines.join('\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean) };
 }
 const mail = (to: string, name: string, subject: string, body: string, exact: boolean) =>

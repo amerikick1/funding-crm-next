@@ -390,6 +390,7 @@ export function DealPage({ id }: { id: string }) {
             <span className="row" style={{ flexWrap: 'nowrap' }}>
               {d.files[k] ? <button className="btn sm pri" data-act="doc-view" data-id={d.id} data-k={k}>View</button> : null}
               <button className="btn sm" data-act="attach" data-id={d.id} data-k={k}>{d.files[k] ? 'Replace file' : 'Attach file'}</button>
+              {d.files[k] ? <button className="btn sm danger" data-act="doc-del" data-id={d.id} data-k={k}>Delete</button> : null}
             </span>
           </div>
         ))}</div>

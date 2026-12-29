@@ -286,86 +286,41 @@ Hi {FIRST-NAME},
 You're all set, so I'll stop the regular emails. Save my number for questions about your payments, balance or future plans: [Phone].
 Thank you again, and I'm rooting for {BUSINESS}.
 8. Renewal follow-up
-Day 1: Special Offer for Your Refunding - Let's Explore Better Terms!
+Day 1: Checking In - New Funding Options for {BUSINESS}
 Hi {FIRST-NAME},
-I hope this message finds you well.
-I wanted to reach out because you've been doing an excellent job with your payments, and we're excited to offer you an opportunity to take advantage of some more favorable terms!
-Since you've already made 50% or more of your payments and are eligible for refinancing, we can now offer you a funding deal with higher amounts and better terms compared to before.
-To get started, all we need is your updated bank statements for the last three months. This will allow us to craft the best possible offer tailored to your current situation.
-Once we have the bank statements, we'll review them and prepare a solid offer for you. If you like the numbers, we can finalize everything at your convenience.
-Please feel free to send the requested documents over whenever you're ready. I look forward to helping you secure the best funding options available!
-Aleksandr Davydov
-Allstate Fund Pros
-Day 2: You May Be Eligible for Additional Working Capital, {FIRST-NAME}
+It has been a while since we last worked together on funding for {BUSINESS}, and I wanted to reach out to see how things are going.
+A lot has changed since then. We have added new lenders to our network and are seeing better terms, higher amounts, and more flexible options than what was available before.
+If your business could use additional working capital, we would love the chance to work with you again. All we need to get started is your last 3 months of business bank statements so we can see what is available for you right now.
+Just reply to this email with your statements and we will take it from there. No commitment, just a quick look to see what we can do.
+Day 3: Quick Question, {FIRST-NAME}
 Hi {FIRST-NAME},
-We wanted to reach out because your business may now be eligible for refinancing and additional working capital.
-Since you have worked with us before, we would like to review your file again and see what options may currently be available.
-To start the review, simply send us:
+I wanted to follow up on my last email. I know it has been a while, but I wanted to make sure it did not get lost in your inbox.
+We have been able to get some really strong deals done recently for businesses like yours, and I think it is worth taking a look at what is out there for you.
+If you are open to it, just send over:
 
 * Your last 3 months of business bank statements
-* Your current month-to-date activity
 * The amount you are looking for
 
-Renewal reviews are being processed now, so the sooner we receive your documents, the sooner we can review your file.
-Reply to this email with your statements and requested amount to get started.
-Aleksandr Davydov
-Allstate Fund Pros
-Day 4: Let's Take Another Look at Your File, {FIRST-NAME}
+That is all we need to pull some options together. No pressure at all, just wanted to make sure you knew the door is open.
+Day 6: Still Thinking About It?
 Hi {FIRST-NAME},
-Just following up regarding your renewal eligibility.
-If your business could use additional working capital, we would like to take another look at your file and determine what may be available based on your current business performance.
-Please reply with:
-
-* Last 3 months of business bank statements
-* Current month-to-date activity
-* Amount needed
-
-We are actively reviewing renewal files, and availability may change as we move through this month's approvals.
-Send everything over, and we can get your review started.
-Aleksandr Davydov
-Allstate Fund Pros
-Day 6: Your Renewal Review Is Still Available, {FIRST-NAME}
+I completely understand if the timing is not right. Business owners are busy, and funding is not always top of mind until you need it.
+I just wanted to let you know that if anything comes up, whether it is a slow season, an unexpected expense, an opportunity to expand, or just some extra cash flow to stay ahead, we can usually move pretty quickly once we have your bank statements.
+Reply anytime and we will pick it right up.
+Day 10: A Lot Has Changed Since We Last Worked Together
 Hi {FIRST-NAME},
-Your file is still eligible to be reviewed for refinancing and additional working capital.
-If you have upcoming expenses, inventory needs, payroll, expansion plans, or simply want additional cash flow available, now may be a good time to have us review your options.
-We only need:
-
-* Your latest 3 months of business bank statements
-* Current month-to-date activity
-* The amount you need
-
-We are working through renewal requests now and would like to review your file while the opportunity is still available.
-Reply with your documents and requested amount, and we will take it from there.
-Aleksandr Davydov
-Allstate Fund Pros
-Day 8: Renewal Review Window Closing Soon, {FIRST-NAME}
+Since we last helped {BUSINESS}, we have brought on several new lenders with different programs. Some offer longer terms, some do higher amounts, and some have lower payments than what was available before.
+If you are curious what your business might qualify for today, send us your last 3 months of bank statements and we will run the numbers. No obligation.
+Day 15: Would a Quick Call Be Easier?
 Hi {FIRST-NAME},
-We are following up because we have not yet received your documents for your renewal review.
-Your business may still qualify for refinancing and additional working capital, but we do not want you to miss the current review window.
-If you would like us to take another look, send:
-
-* Last 3 months of business bank statements
-* Current month-to-date activity
-* Amount requested
-
-Once received, we can review your current numbers and determine what options may be available.
-Reply today if you would like your file reviewed.
-Aleksandr Davydov
-Allstate Fund Pros
-Day 10: {FIRST-NAME}, Final Follow Up on Your Renewal Eligibility
+I know emails can pile up, so I wanted to offer another option. If it is easier, we can do a quick 5-minute call and I can walk you through what is available for {BUSINESS} right now.
+Just reply with a good time to chat, or send your latest bank statements and we will put some numbers together for you.
+Either way, happy to help whenever the timing is right.
+Day 21: Last Note From Me for Now
 Hi {FIRST-NAME},
-This is our final follow-up regarding your current renewal eligibility.
-If you are interested in refinancing or accessing additional working capital, we would still like the opportunity to review your file before we close out this renewal follow-up.
-To be reviewed, reply with:
-
-* Your last 3 months of business bank statements
-* Current month-to-date activity
-* The amount you are looking for
-
-If additional working capital would help your business right now, send your documents today and we will review your file.
-If you are not interested at this time, no problem. We can reconnect when the timing is better.
-Aleksandr Davydov
-Allstate Fund Pros
+This will be my last email for now. I do not want to crowd your inbox.
+If your business ever needs working capital down the road, whether it is next week or next year, just reply to this email. We will still have your file on hand and can get things moving quickly.
+Wishing you and {BUSINESS} all the best.
 9. New Lender Outreach
 Day 1: Introducing Allstate Fund Pros
 Hi {FIRST-NAME},

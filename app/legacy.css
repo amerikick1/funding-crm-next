@@ -55,6 +55,7 @@ h1{font-size:26px;font-weight:700;text-wrap:balance}h2{font-size:16px;font-weigh
 .btn:hover{border-color:var(--mute)}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn.pri:hover{filter:brightness(1.08)}
 .btn.ok{background:var(--good);border-color:var(--good);color:#fff}
+.btn.danger{background:#e53e3e;border-color:#e53e3e;color:#fff}.btn.danger:hover{filter:brightness(1.08)}
 .btn.sm{height:30px;padding:0 10px;font-size:13px;border-radius:8px}
 .btn.ghost{background:transparent;border-color:transparent}.btn.ghost:hover{background:var(--soft)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
