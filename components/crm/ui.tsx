@@ -92,6 +92,7 @@ export function TaskRow({ crm, t }: { crm: Crm; t: Task }) {
         </div>
       </div>
       <Av crm={crm} id={t.owner} />
+      <button className="btn sm ghost" data-act="edit-task" data-id={t.id} aria-label="Edit task">✎</button>
       <button className="btn sm ghost" data-act="del-task" data-id={t.id} aria-label="Delete task">✕</button>
     </div>
   );

@@ -104,6 +104,7 @@ export function TasksPage() {
                       </div>
                     </div>
                     <Av crm={crm} id={t.owner} />
+                    <button className="btn sm ghost" data-act="edit-task" data-id={t.id} aria-label="Edit task">✎</button>
                     <button className="btn sm ghost" onClick={() => deleteOne(t.id)} aria-label="Delete task">✕</button>
                   </div>
                 );

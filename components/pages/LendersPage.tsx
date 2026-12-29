@@ -79,7 +79,7 @@ export function LendersPage() {
                       ? <span style={{ whiteSpace: 'nowrap' }}><input key={l.id + ':' + l.points} type="number" step="0.25" min="0" max="50" defaultValue={l.points ?? 0} data-act="lender-points" data-id={l.id} aria-label={'Points for ' + l.name} title="Type new points and press Enter or click away to save" style={{ width: 70, textAlign: 'right' }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />%</span>
                       : <>{l.points ?? 0}%</>}</td>
                     <td><button className={'check' + (l.active !== false ? ' on' : '')} data-act="lender-active" data-id={l.id} aria-label="Active">{l.active !== false ? '✓' : ''}</button></td>
-                    <td><button className="btn sm" data-act="edit-lender" data-id={l.id}>Open</button></td>
+                    <td style={{ whiteSpace: 'nowrap' }}><button className="btn sm" data-act="edit-lender" data-id={l.id}>Open</button> <button className="btn sm ghost" data-act="del-lender" data-id={l.id} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--bad)' }} aria-label={'Delete ' + l.name}>✕</button></td>
                   </tr>
                 );
               }) : <tr><td colSpan={13} className="empty">No lenders here.</td></tr>}
