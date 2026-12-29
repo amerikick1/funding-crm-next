@@ -1,6 +1,6 @@
-import { AutomationsPage } from '@/components/pages/AutomationPages';
+import { NurtureOverview } from '@/components/pages/NurtureOverview';
 
-export const metadata = { title: 'Automations · Allstate Fund Pros CRM' };
+export const metadata = { title: 'Workflows · Allstate Fund Pros CRM' };
 export default function Page() {
-  return <AutomationsPage />;
+  return <NurtureOverview />;
 }
