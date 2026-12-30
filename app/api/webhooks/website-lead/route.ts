@@ -60,10 +60,21 @@ export async function POST(req: Request) {
   const capital = pick(body, 'How Much Capital Do You Need?', 'capital');
   const purpose = pick(body, 'What Do You Need The Financing For?', 'purpose');
   const business = pick(body, 'Business Name', 'business', 'company') || `${name} (website survey)`;
-  const skip = new Set(['Name (First)', 'Name (Last)', 'Email', 'Cell Phone', 'first', 'last', 'email', 'phone', 'secret', 'website', 'company_url']);
+  const source = pick(body, 'source') || 'Website form';
+  const companyType = pick(body, 'What type of company do you have?', 'company_type');
+  const checking = pick(body, 'Do you have a business checking account?', 'has_checking');
+  const tib = pick(body, 'How long has your business been operating?', 'tib', 'time_in_business');
+  const revenue = pick(body, 'What is your average monthly revenue?', 'monthly_revenue', 'revenue');
+  const creditScore = pick(body, 'What is your personal credit score?', 'credit_score', 'fico');
+  const extra: Record<string, string | boolean> = {};
+  if (checking) extra.has_checking = /yes/i.test(checking);
+  if (tib) extra.tib = tib;
+  if (revenue) extra.monthly_revenue = revenue;
+  if (creditScore) extra.credit_score = creditScore;
+  const skip = new Set(['Name (First)', 'Name (Last)', 'Email', 'Cell Phone', 'first', 'last', 'email', 'phone', 'secret', 'website', 'company_url', 'source']);
   const answers = Object.entries(body).filter(([k, v]) => !skip.has(k) && String(v).trim()).map(([k, v]) => `• ${k}: ${v}`).join('\n');
   const stamp = new Date().toLocaleString('en-US', { timeZone: 'America/New_York' });
-  const note = `Website survey ${stamp} ET\n${answers}`;
+  const note = `${source === 'FB Leads' ? 'FB Lead' : 'Website survey'} ${stamp} ET\n${answers}`;
 
   const { data: ws } = await sb.from('workspaces').select('id').order('created_at').limit(1).single();
   if (!ws) return reply('no workspace', 503);
@@ -83,8 +94,10 @@ export async function POST(req: Request) {
     const max = Math.max(2000, ...(codes || []).map((r: any) => Number(String(r.code).split('-')[1]) || 0));
     const code = `L-${max + 1 + attempt}`;
     const { error } = await sb.from('leads').insert({
-      workspace_id: ws.id, code, name, business, phone, email, source: 'Website form', status: 'New',
+      workspace_id: ws.id, code, name, business, phone, email, source, status: 'New',
       amount: firstAmount(capital), use_of_funds: purpose, notes: note,
+      ...(companyType ? { industry: companyType } : {}),
+      ...(Object.keys(extra).length ? { extra } : {}),
     });
     if (!error) return reply({ ok: true, lead: code });
     if (!/duplicate|unique/i.test(error.message)) return reply(`save failed: ${error.message}`, 500);
