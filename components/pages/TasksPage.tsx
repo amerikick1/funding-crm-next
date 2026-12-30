@@ -6,6 +6,9 @@ import { useCrm, type Task } from '@/lib/crm/store';
 import { Av, Loading, PageHead } from '@/components/crm/ui';
 
 const FILTERS: [string, string][] = [['mine', 'My tasks'], ['open', 'All open'], ['overdue', 'Overdue'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['done', 'Done'], ['closed', 'Closed deals']];
+const TASK_STATUSES = ['Pending', 'Started', 'Completed', 'Approved'] as const;
+const TASK_ST_COLOR: Record<string, string> = { Pending: '#e67e22', Started: '#3498db', Completed: '#27ae60', Approved: '#8e44ad' };
+function tStatus(t: Task) { if (t.status && (TASK_STATUSES as readonly string[]).includes(t.status)) return t.status; return t.done ? 'Completed' : 'Pending'; }
 
 export function TasksPage() {
   const crm = useCrm();
@@ -93,16 +96,20 @@ export function TasksPage() {
               {pp.items.map((t: Task) => {
                 const due = h.parseDay(t.due), d = t.deal && h.deal(t.deal), late = !t.done && due < today;
                 const checked = selected.has(t.id);
+                const st = tStatus(t), stc = TASK_ST_COLOR[st];
                 return (
                   <div key={t.id}>
                     <button className={'check' + (checked ? ' on' : '')} onClick={() => toggle(t.id)} aria-label="Select">{checked ? '✓' : ''}</button>
                     <div style={{ flex: 1 }}>
-                      <div className="t1" style={t.done ? { textDecoration: 'line-through', color: 'var(--mute)' } : undefined}>{t.title}</div>
+                      <div className="t1" style={st === 'Completed' || st === 'Approved' ? { textDecoration: 'line-through', color: 'var(--mute)' } : undefined}>{t.title}</div>
                       <div className="t2">
                         {d ? <><Link href={`/deals/${encodeURIComponent(d.id)}`}>{d.business}</Link> · </> : null}
                         <span style={late ? { color: 'var(--bad)', fontWeight: 600 } : undefined}>{due < today + c.DAY && due >= today ? 'Today' : h.fdate(due)}</span>
                       </div>
                     </div>
+                    <select value={st} onChange={e => { t.status = e.target.value; t.done = e.target.value === 'Completed' || e.target.value === 'Approved'; if (t.done && d) h.log(d, 'Task', e.target.value + ': ' + t.title); crm.render(); }} style={{ border: `1px solid ${stc}`, color: stc, background: 'transparent', borderRadius: 4, padding: '2px 6px', fontSize: 12, cursor: 'pointer' }}>
+                      {TASK_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
                     <Av crm={crm} id={t.owner} />
                     <button className="btn sm ghost" data-act="edit-task" data-id={t.id} aria-label="Edit task">✎</button>
                     <button className="btn sm ghost" onClick={() => deleteOne(t.id)} aria-label="Delete task">✕</button>
