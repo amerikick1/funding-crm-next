@@ -152,10 +152,36 @@ export async function markTold(q: any, ws: string, prefix: string, keys: string[
 /** The message did not go out: told again on the next read. */
 export const unmarkTold = (q: any, ws: string, prefix: string, keys: string[]) => q.from('job_items').delete().eq('workspace_id', ws).eq('source', TOLD_SRC).in('item_id', keys.map((k) => prefix + k));
 
+/** Email the merchant directly about their missing documents. One per deal; again only when new items are missing. */
+async function emailMerchant(sb: any, ws: string, dealId: string, deal: any, bullets: string[], keys: string[], q: any) {
+  const email = (String(deal.contact_email || '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0];
+  if (!email) return false;
+  const prefix = `missing-merchant:${dealId}:`;
+  let was = await toldList(q, ws, prefix);
+  const mine = await markTold(q, ws, prefix, keys.filter((k) => !was.includes(k)));
+  if (!mine.length) return false;
+  const name = deal.contact_name || '';
+  const biz = deal.business || 'your business';
+  const list = bullets.map((b) => `- ${b}`).join('\n');
+  const body = `Hi${name ? ' ' + name.split(/\s/)[0] : ''},\n\nThank you for your application. To move your file forward we still need:\n\n${list}\n\nYou can reply to this email with the PDFs attached. Phone photos or screenshots of the statements work too.\n\nThanks,\nAllstate Fund Pros\n(516) 321-0910`;
+  const { token } = await workspaceToken(sb, ws);
+  const b64 = (t: string) => Buffer.from(t).toString('base64');
+  const subject = `Documents needed for ${biz}`;
+  try {
+    await sendMime(token, `From: Allstate Fund Pros <${MAIL_FROM}>\r\nTo: ${email}\r\nBcc: ${ALERT_BCC}\r\nSubject: =?UTF-8?B?${b64(subject)}?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64(body)}`);
+    return true;
+  } catch (e) {
+    console.error('[missing docs merchant email]', (e as Error).message);
+    await tellErrors(sb, ws, 'Missing-documents merchant email was not sent', [(e as Error).message], deal);
+    await unmarkTold(q, ws, prefix, mine);
+    return false;
+  }
+}
+
 /** Check the deal after an application email. One message per deal in #funding-doctors and one email to the team, whatever the
  *  number of emails or reads; again only when a document that was not on the list before is missing. Unreadable files go to Maryam. */
 export async function checkAndAlert(sb: any, ws: string, dealId: string, mail: { id: string; subject: string; from: string }, files?: FileReport) {
-  const { data: deal } = await sb.from('deals').select('id, code, business, extra').eq('id', dealId).single();
+  const { data: deal } = await sb.from('deals').select('id, code, business, contact_name, contact_email, extra').eq('id', dealId).single();
   if (!deal) return null;
   const st = await docStatus(sb, dealId);
   const prev: DocCheck | undefined = deal.extra?.docCheck;
@@ -187,6 +213,8 @@ export async function checkAndAlert(sb: any, ws: string, dealId: string, mail: {
     try { await emailTeam(sb, ws, title, bullets, deal.code); (check as any).emailedAt = check.at; return true; }
     catch (e) { console.error('[missing docs email]', (e as Error).message); await tellErrors(sb, ws, 'Missing-documents email was not sent', [(e as Error).message], deal); return false; }
   });
+  // email the merchant directly about their missing documents (BCC maryam@)
+  if (st.missing.length) await emailMerchant(sb, ws, dealId, deal, bullets, keys, q);
   // fresh read so nothing written to extra in the meantime is lost
   await changeExtra(sb, dealId, (extra) => ({ ...extra, docCheck: { ...check, alerted: [...new Set([...(extra.docCheck?.alerted || []), ...(check.alerted || [])])].slice(-30), filesTold: [...new Set([...(extra.docCheck?.filesTold || []), ...told])].slice(-30) } }));
   return { ...check, sent };
