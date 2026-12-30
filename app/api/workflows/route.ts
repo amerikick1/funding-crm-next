@@ -156,6 +156,13 @@ export async function GET(req: Request) {
     if (noTables(r.error)) return Response.json({ workflows: [], setup: SETUP });
     const list = must(r) as any[];
     for (const w of list) { if (w.folder && FOLDERS[w.folder] && w.name !== FOLDERS[w.folder]) { await db.from('email_workflows').update({ name: FOLDERS[w.folder] }).eq('id', w.id); w.name = FOLDERS[w.folder]; } }
+    const existingFolders = new Set(list.map((w) => w.folder).filter(Boolean));
+    for (const [folder, fname] of Object.entries(FOLDERS)) {
+      if (!existingFolders.has(folder)) {
+        const ins = await db.from('email_workflows').insert({ workspace_id: ws, name: fname, folder, status: 'active', campaign: false }).select('*');
+        if (ins.data?.[0]) list.push(ins.data[0]);
+      }
+    }
     const [people, sent] = await Promise.all([allRows(() => db.from('email_workflow_people').select('workflow_id, status').eq('workspace_id', ws).order('id'), 'people'),
       allRows(() => db.from('email_workflow_history').select('workflow_id').eq('workspace_id', ws).eq('kind', 'email').eq('status', 'sent').order('id'), 'emails')]);
     const inside = count(people.filter((p) => p.status === 'active').map((p) => p.workflow_id)), all = count(people.map((p) => p.workflow_id)), mails = count(sent.map((h) => h.workflow_id));
