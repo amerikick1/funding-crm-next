@@ -9,6 +9,8 @@ import { createClient } from '@/lib/supabase/client';
 import { useSession } from '@/components/auth/SessionProvider';
 import { createSync, load, type SyncStatus } from '@/lib/crm/sync';
 
+const BUILD_V = process.env.NEXT_PUBLIC_BUILD || 'b20261230a';
+
 declare global {
   interface Window { __CRM_BOOT?: { S: any; floor: Record<string, number>; persist: (S: any) => void }; __crmAssets?: ReturnType<typeof createAssets>; __crmSample?: ReturnType<typeof createSample>; __crmHook?: typeof sendHook; __crmDraft?: (deal: string, lenders: string[]) => Promise<any>; __CRM_SEED?: any }
 }
@@ -82,8 +84,8 @@ export function DataBoot() {
     <>
       {phase === 'ready' || phase === 'importing' ? (
         <>
-          <Script id="crm-table-labels" src={"/legacy/table-labels.js?v=" + process.env.NEXT_PUBLIC_BUILD} strategy="afterInteractive" />
-          <Script id="crm-engine" src={"/legacy/crm-engine.js?v=" + process.env.NEXT_PUBLIC_BUILD} strategy="afterInteractive" />
+          <Script id="crm-table-labels" src={"/legacy/table-labels.js?v=" + BUILD_V} strategy="afterInteractive" />
+          <Script id="crm-engine" src={"/legacy/crm-engine.js?v=" + BUILD_V} strategy="afterInteractive" />
         </>
       ) : null}
       {phase === 'loading' && <Banner>Loading your CRM data…</Banner>}
