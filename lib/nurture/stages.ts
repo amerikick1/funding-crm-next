@@ -133,10 +133,12 @@ export async function enrollStages(sb: Sb, ws: string, { dryRun = false } = {}) 
     out.list.push({ code: d.code, business: d.business, seq: sq.name });
     if (dryRun) continue;
     const need = await needFor(sb, sq.key, d.id);
+    const now = new Date();
+    const firstSend = stageSchedule(sq.key, now)[0];
     const row = { workspace_id: ws, source_key: key, sequence: sq.key, segment: sq.name, deal_id: d.id, business: String(d.business || '').slice(0, 200),
       contact_name: d.contact_name || '', email, phone: d.contact_phone || '', lender: sq.key === 'stage_funded' ? f?.lenders?.name || '' : '',
       offer_amount: sq.key === 'stage_funded' ? +f?.amount || null : +d.amount || null, offer_date: f ? String(f.funded_at).slice(0, 10) : null,
-      status: 'not_started', next_action: 'Activate to start the sequence',
+      status: 'active', started_at: now.toISOString(), next_send_at: firstSend?.toISOString() ?? null, next_action: 'Sequence running: wait for a reply',
       extra: { stageAtStart: d.stage, need, agent: d.agent_name || '', from: `Deal ${d.code} in ${sq.name}` } };
     const ins = await sb.from('nurture_merchants').upsert(row, { onConflict: 'workspace_id,source_key', ignoreDuplicates: true }).select('id');
     if (ins.error) throw new Error(`stage add: ${ins.error.message}`);
