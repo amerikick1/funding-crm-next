@@ -107,7 +107,7 @@ export function TasksPage() {
                         <span style={late ? { color: 'var(--bad)', fontWeight: 600 } : undefined}>{due < today + c.DAY && due >= today ? 'Today' : h.fdate(due)}</span>
                       </div>
                     </div>
-                    <select value={st} onChange={e => { t.status = e.target.value; t.done = e.target.value === 'Completed' || e.target.value === 'Approved'; if (t.done && d) h.log(d, 'Task', e.target.value + ': ' + t.title); crm.render(); }} style={{ border: `1px solid ${stc}`, color: stc, background: 'transparent', borderRadius: 4, padding: '2px 6px', fontSize: 12, cursor: 'pointer' }}>
+                    <select value={st} onChange={e => { t.status = e.target.value; t.done = e.target.value === 'Completed' || e.target.value === 'Approved'; if (t.done && d) (h as any).log?.(d, 'Task', e.target.value + ': ' + t.title); crm.render(); }} style={{ border: `1px solid ${stc}`, color: stc, background: 'transparent', borderRadius: 4, padding: '2px 6px', fontSize: 12, cursor: 'pointer' }}>
                       {TASK_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                     </select>
                     <Av crm={crm} id={t.owner} />
