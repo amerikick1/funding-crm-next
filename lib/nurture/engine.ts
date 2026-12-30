@@ -47,7 +47,7 @@ const STATUS_FOR: Record<string, string> = {
 const SIGN = 'Thanks,\nAlex'; // the HTML card adds the full signature (Alex Davydov, phone)
 /** Sequence 1 (offer follow-up, 6 emails / 14 days) or Sequence 2 (get bank statements, 8 emails / 4 weeks). */
 export const stepsOf = (m: any) => (m?.sequence === 'statements' ? STMT_STEPS : m?.sequence === 'renewal' ? RENEW_STEPS : stageSeq(m?.sequence)?.steps || STEPS);
-const LABEL: Record<string, string> = { statements: 'Statements', renewal: 'Renewal', stage_docs: 'Missing documents', stage_ona: 'Offer not accepted', stage_review: 'Under review', stage_accepted: 'Offer accepted', stage_funded: 'Funded' };
+const LABEL: Record<string, string> = { statements: 'Statements', renewal: 'Renewal / MCA Old Packages', stage_docs: 'Missing Documents / New Packages', stage_ona: 'Offer not accepted', stage_review: 'Under review', stage_accepted: 'Offer accepted', stage_funded: 'Funded' };
 const digits = (s: string) => String(s || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 const must = <T,>(r: { data: T; error: any }, what: string): T => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
 const key = (x: string) => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/\b(llc|l l c|inc|incorporated|corp|corporation|co|company|ltd|pc|pllc|the|dba)\b|[^a-z0-9]/g, '');

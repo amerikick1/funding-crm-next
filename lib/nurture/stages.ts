@@ -14,7 +14,7 @@ type Sb = SupabaseClient<any, any, any>;
 export type StageSeq = { key: string; name: string; short: string; stages: string[]; steps: { step: number; day: number; purpose: string }[]; daily: boolean };
 const daily = (purposes: string[]) => purposes.map((purpose, i) => ({ step: i + 1, day: i + 1, purpose }));
 export const STAGE_SEQS: StageSeq[] = [
-  { key: 'stage_docs', name: 'Missing Bank Statements', short: 'Missing docs', stages: ['DOC'], daily: true, steps: daily([
+  { key: 'stage_docs', name: 'Missing Documents / New Packages', short: 'New Packages', stages: ['DOC'], daily: true, steps: daily([
     'Ask for the missing documents', 'Friendly reminder', 'Why we need them', 'Make it easy: reply with the PDFs', 'Offer help', 'Ask if anything is in the way', 'Last reminder']) },
   { key: 'stage_ona', name: 'Offer Not Accepted', short: 'Offer not accepted', stages: ['ONA'], daily: true, steps: daily([
     'Check in after the offer', 'Ask what would make it work', 'Other options we can look at', 'Offer a quick call', 'Timing: is later better?', 'Ask for any questions', 'Last note: the door stays open']) },

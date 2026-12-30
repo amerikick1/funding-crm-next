@@ -26,7 +26,7 @@ export function NurturePage({ seq }: { seq: 'offer' | 'statements' | 'renewal' |
   const [grp, setGrp] = useState(useSearchParams().get('grp') || ''); // not window.location: it still holds the old page right after a click
   const [app, setApp] = useState<string | null>(null);
   const ST = seq === 'statements', RN = seq === 'renewal', SG = seq === 'stages';
-  const STAGE_NAMES: Record<string, string> = { stage_docs: 'Missing Bank Statements', stage_ona: 'Offer Not Accepted', stage_review: 'In Underwriting', stage_accepted: 'Offer Accepted', stage_funded: 'Funded' };
+  const STAGE_NAMES: Record<string, string> = { stage_docs: 'Missing Documents / New Packages', stage_ona: 'Offer Not Accepted', stage_review: 'In Underwriting', stage_accepted: 'Offer Accepted', stage_funded: 'Funded' };
   const stageName = grp && SG ? STAGE_NAMES[grp] || '' : '';
   const [list, setList] = useState(false);
   const [stamp, setStamp] = useState(0);
