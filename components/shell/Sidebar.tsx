@@ -23,6 +23,7 @@ function counts(crm: Crm) {
   return {
     intake: n((S.intake || []).filter((i: any) => i.status !== 'Completed').length),
     leads: n(S.leads.filter((l: any) => l.status === 'New').length),
+    fbleads: n(S.leads.filter((l: any) => l.source === 'FB Leads' && l.status === 'New').length),
     documents: n(S.deals.filter((d: any) => h.open(d) && h.missing(d).length && h.sIdx(d.stage) >= h.sIdx('APP')).length),
     tasks: n(S.tasks.filter((t: any) => !t.done && h.parseDay(t.due) <= endToday).length, true),
     dialer: n((S.voicemails || []).filter((v: any) => !v.heard).length),
@@ -80,6 +81,7 @@ export function Sidebar() {
             {it('jotform', 'Jotform submissions', 'intake')}
             <div className="grp">Pipeline</div>
             {it('leads', 'Leads', 'leads', b.leads)}
+            {it('fbleads', 'FB Leads', 'leads', b.fbleads)}
             {it('deals', 'Deals', 'deals')}
             <div className="grp">Lending</div>
             {it('fit', 'Lender fit', 'fit')}
