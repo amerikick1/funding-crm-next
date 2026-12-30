@@ -9,8 +9,8 @@ export type Fill = Record<string, string>;
 export const WORKDAYS = [1, 3, 5, 7, 9, 11, 14];
 /** Folder key of each sequence, by its name in the templates. */
 const KEYS: Record<string, string> = {
-  'Offer follow-up': 'offer', 'Get bank statements': 'statements', 'Missing Documents / New Packages': 'stage_docs', 'Offer Not Accepted': 'stage_ona',
-  'In Underwriting': 'stage_review', 'Offer Accepted': 'stage_accepted', 'Funded': 'stage_funded', 'Renewal / MCA Old Packages': 'renewal', 'New Lender Outreach': 'lender_outreach',
+  'Offer follow-up': 'offer', 'Get bank statements': 'statements', 'Missing Bank Statements': 'stage_docs', 'Offer Not Accepted': 'stage_ona',
+  'In Underwriting': 'stage_review', 'Offer Accepted': 'stage_accepted', 'Funded': 'stage_funded', 'Renewal follow-up': 'renewal', 'New Lender Outreach': 'lender_outreach',
 };
 export const FOOTER = '[Your name]\nAllstate Fund Pros | [Phone]\n[Business address] | [Unsubscribe link]';
 
