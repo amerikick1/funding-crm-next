@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { accessToken, fail, HttpError, ownerContext, requireReady } from '@/lib/google/server';
 import { adminClient } from '@/lib/google/background';
-import { activate, sendDue, control, importMerchants, stepsOf, tick } from '@/lib/nurture/engine';
+import { activate, sendDue, control, importMerchants, stepsOf, tick, waitingPeople } from '@/lib/nurture/engine';
+import { isGlobal } from '@/lib/crm/access';
 import { NURTURE_SHEET } from '@/lib/nurture/sheet';
 import { importStatements, SEGMENTS } from '@/lib/nurture/statements';
 import { canDraft } from '@/lib/google/drafts';
@@ -15,12 +16,20 @@ export const maxDuration = 300;
 
 const POSITIVE = new Set(['Interested', 'Ready to Proceed', 'Negotiating', 'Wants More Information', 'Needs Documents']);
 const NEGATIVE = new Set(['Not Interested', 'Declined', 'Opted Out']);
+const onlyGlobal = (who: { access?: string }) => { if (!isGlobal(who)) throw new HttpError(403, 'Only a Global Admin can turn sequence emails on or off.'); };
 
 export async function GET(req: Request) {
   try {
-    const { sb: typed, ws } = await ownerContext();
+    const ctx = await ownerContext();
+    const { sb: typed, ws } = ctx;
     const sb = typed as any;
     const url = new URL(req.url);
+    if (url.searchParams.get('only') === 'switch') { // the On/Off button: is it on, and how many people are waiting
+      onlyGlobal(ctx);
+      const { data, error } = await sb.from('nurture_settings').select('send_enabled').eq('workspace_id', ws).maybeSingle();
+      if (error) throw new Error(error.message);
+      return Response.json({ on: data?.send_enabled === true, waiting: await waitingPeople(sb, ws) });
+    }
     const page = Math.max(1, parseInt(url.searchParams.get('page') || '1'));
     const pageSize = Math.min(100, Math.max(10, parseInt(url.searchParams.get('pageSize') || '50')));
     const search = (url.searchParams.get('search') || '').trim();
@@ -136,6 +145,7 @@ export async function POST(req: Request) {
       }
       case 'pause': case 'resume': case 'stop': return Response.json(await control(sb, ws, ids, body.action));
       case 'settings': {
+        if (body.send_enabled !== undefined) onlyGlobal(ctx);
         if (body.send_enabled === true) {
           const { row } = await accessToken(ctx);
           if (!canDraft(row.scopes)) throw new HttpError(403, 'Google needs permission to send Gmail emails. Open Google Sheets & Gmail and press Connect Google again.');
@@ -160,7 +170,8 @@ export async function POST(req: Request) {
           if (error) throw new Error(error.message);
           return Response.json({ ok: true });
         }
-        const { error } = await sb.from('nurture_settings').upsert({ workspace_id: ws, send_enabled: !!body.send_enabled });
+        if (typeof body.send_enabled !== 'boolean') throw new HttpError(400, 'Nothing to save.');
+        const { error } = await sb.from('nurture_settings').upsert({ workspace_id: ws, send_enabled: body.send_enabled });
         if (error) throw new Error(error.message);
         return Response.json({ ok: true });
       }

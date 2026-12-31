@@ -4,6 +4,8 @@ const DAY = 864e5;
 const nyWeekday = (t: number) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short' }).format(new Date(t));
 export const isWeekend = (t: number) => ['Sat', 'Sun'].includes(nyWeekday(t));
 const weekday = (t: number) => { while (isWeekend(t)) t += DAY; return t; };
+/** A number of days later; moved off the weekend when asked. */
+export const addDays = (t: number, days: number, weekdaysOnly = false) => (weekdaysOnly ? weekday(t + days * DAY) : t + days * DAY);
 
 export function statementSchedule(start: Date | number, count = 8): Date[] {
   const out: number[] = [];

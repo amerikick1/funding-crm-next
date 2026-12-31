@@ -4,6 +4,8 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { PageHead } from '@/components/crm/ui';
+import { useSession } from '@/components/auth/SessionProvider';
+import { isGlobal } from '@/lib/crm/access';
 
 const ITEMS = [
   { href: '/nurture/offer', seq: 'offer', title: 'Offer follow-up', sub: 'Merchants who had an offer but did not fund' },
@@ -17,7 +19,49 @@ const ITEMS = [
   { href: '/nurture/lender-outreach', seq: 'lender_outreach', title: 'New Lender Outreach', sub: 'Lenders you have never submitted to' },
 ];
 
+/** Sequence emails On/Off, for Global Admins (the server checks it too). Asks first, with a fresh count of who is waiting. */
+function SequenceSwitch() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const ask = async (init?: RequestInit) => {
+    const r = await fetch(init ? '/api/nurture' : '/api/nurture?only=switch', { cache: 'no-store', ...init });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error || `Error ${r.status}`);
+    return j;
+  };
+  useEffect(() => { ask().then((j) => setOn(j.on)).catch((e) => setErr((e as Error).message)); }, []);
+  const change = async () => {
+    setBusy(true); setErr('');
+    try {
+      const now = await ask(); // fresh, just before asking
+      if (typeof now.on !== 'boolean' || typeof now.waiting !== 'number') throw new Error('Could not count the people who are waiting. Nothing was changed.');
+      setOn(now.on);
+      if (now.on !== on) throw new Error(`Someone else already turned sequence emails ${now.on ? 'on' : 'off'}.`);
+      const people = `${now.waiting} ${now.waiting === 1 ? 'person is' : 'people are'} waiting for an overdue email.`;
+      if (!confirm(now.on
+        ? `Turn sequence emails OFF?\n\n${people} Nothing is sent until you turn them on again, and everyone keeps their place.\n\nEmail Workflows are not affected.`
+        : `Turn sequence emails ON?\n\n${people} Each person gets one email, then the normal days before the next.\n\nEmail Workflows are not affected.`)) return;
+      await ask({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'settings', send_enabled: !now.on }) });
+      setOn(!now.on);
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card" style={{ maxWidth: 900, margin: '0 0 12px', padding: '14px 20px' }}>
+      <div className="row" style={{ alignItems: 'center', gap: 12 }}>
+        <div style={{ flex: 1 }}>
+          <b>Sequence emails are {on === null ? '…' : <span style={{ color: on ? 'var(--good)' : 'var(--bad)' }}>{on ? 'ON' : 'OFF'}</span>}</b>
+          <div className="mute" style={{ fontSize: 13, marginTop: 2 }}>Email Workflows are separate and are not affected.</div>
+        </div>
+        <button className={'btn' + (on === false ? ' pri' : '')} disabled={busy || on === null} onClick={change}>{busy ? 'Working…' : on ? 'Turn off' : 'Turn on'}</button>
+      </div>
+      {err ? <div className="alert warn" role="alert" style={{ marginTop: 10 }}><span>{err}</span></div> : null}
+    </div>
+  );
+}
+
 export function NurtureOverview() {
+  const session = useSession();
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -28,6 +72,7 @@ export function NurtureOverview() {
     <main className="view">
       <PageHead crumb="Nurture Sequence" title="Nurture Sequence" sub="Every sequence: 7 emails on workdays 1, 3, 5, 7, 9, 11 and 14. Nothing is sent before Approve." />
       {err ? <div className="alert warn" role="alert"><span>{err}</span></div> : null}
+      {isGlobal(session) ? <SequenceSwitch /> : null}
       {data?.missingEmail?.length > 0 && (
         <div className="alert warn" style={{ maxWidth: 900, flexDirection: 'column', alignItems: 'stretch' }}>
           <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 8, color: 'var(--warn)' }}>
