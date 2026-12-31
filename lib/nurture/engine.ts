@@ -259,9 +259,17 @@ async function dealNote(sb: Sb, ws: string, dealId: string | null, body: string,
 const CLOSED = new Set(['FND', 'ACC']);
 const RECOVER_MS = 15 * 60_000;
 
+/** Sending is on only when send_enabled is exactly true. Off, no settings row or a failed read: nothing may be sent. */
+async function sendingOn(sb: Sb, ws: string, errors: string[]): Promise<boolean> {
+  const { data, error } = await sb.from('nurture_settings').select('send_enabled').eq('workspace_id', ws).maybeSingle();
+  if (error) errors.push('Nothing sent, could not read the sending switch: ' + error.message);
+  return !error && (data as any)?.send_enabled === true;
+}
+
 export async function sendDue(sb: Sb, ws: string, token: string, from: string, stopAt = Date.now() + 240_000) {
   const res = { sent: 0, skipped: 0, errors: [] as string[], recovered: null as unknown };
   try { res.recovered = await recoverSending(sb, ws, token, RECOVER_MS); } catch (e) { res.errors.push('recover: ' + (e as Error).message); }
+  if (!(await sendingOn(sb, ws, res.errors))) return res; // people who are due keep their place
 
   const due = must(await sb.from('nurture_merchants').select('*').eq('workspace_id', ws).eq('status', 'active')
     .lte('next_send_at', new Date().toISOString()).is('sending_step', null).order('next_send_at').limit(25), 'due') as any[];
@@ -312,6 +320,9 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
       res.errors.push(`${m.business}: generate step ${step}: ${(err as Error).message}`);
       continue;
     }
+
+    // Switched off while this run was going: stop here
+    if (!(await sendingOn(sb, ws, res.errors))) break;
 
     // Claim: atomic lock
     const claim = must(await sb.from('nurture_merchants').update({
