@@ -394,7 +394,18 @@ function workspaceRow(S: Obj) {
 // =====================================================================================
 // PERSIST: write only what changed
 // =====================================================================================
-export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) => void) {
+// Every place, apart from the deal or lead itself, that holds a deal or lead number. `f` answers with the number to use there.
+function eachLink(S: Obj, f: (code: string) => string) {
+  const at = (o: Obj | undefined, k: string) => { if (typeof o?.[k] === 'string' && o[k]) { const n = f(o[k]); if (n !== o[k]) o[k] = n; } };
+  for (const list of [S.tasks, S.intake, S.convos, S.voicemails, S.leads]) for (const o of list || []) at(o, 'deal');
+  for (const c of S.calls || []) at(c, 'id');
+  for (const r of S.runs || []) { at(r.ctx, 'd'); at(r.ctx, 'l'); }
+  for (const f1 of S.listFiles || []) for (const r of f1.recs || []) at(r, 'lead');
+}
+export type Moved = { from: string; to: string };
+const TRIES = 20;
+
+export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) => void, onMoved: (list: Moved[]) => void = () => {}) {
   const snap = new Map<string, Map<string, string>>();   // table -> key -> row JSON last written
   let wsSnap = '';
   let pending: Obj | null = null, running = false, timer: ReturnType<typeof setTimeout> | null = null;
@@ -414,6 +425,82 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
     wsSnap = JSON.stringify(workspaceRow(S));
   }
 
+  // ---------- numbers of new deals and leads ----------
+  // The browser picks a number (D-1002) from what it knew when it opened, so someone else may have taken it since.
+  // `renamed` leads from every number that turned out to be taken to the one the record has now.
+  const rowIds = new WeakMap<Obj, string>(), picked = new WeakMap<Obj, string>(), renamed = new Map<string, string>();
+  const now = (code: string) => renamed.get(code) ?? code;
+  const isSaved = (code: string) => maps.deal.has(code) || maps.lead.has(code);
+  /** The final number of a deal or lead. A new one has it after its first save; until then this waits. */
+  async function saved(code: string, wait = 30_000): Promise<string> {
+    for (const end = Date.now() + wait; !isSaved(now(code)); await new Promise((r) => setTimeout(r, 100))) if (Date.now() >= end) throw new Error('This record is not saved yet. Try again in a moment.');
+    return now(code);
+  }
+  /** Numbers on this page that are not in the database yet: they may belong to someone else's record. */
+  const waiting = (S: Obj) => new Set<string>([...(S.deals || []).filter((d: Obj) => !maps.deal.has(d.id)), ...(S.leads || []).filter((l: Obj) => !maps.lead.has(l.id))].map((x: Obj) => x.id).filter(Boolean));
+
+  function rename(S: Obj, x: Obj, to: string) {
+    const from: string = x.id, swap = (text: any) => str(text).replace(/\b[DL]-\d+\b/g, (c) => (c === from ? to : c));
+    if (!picked.has(x)) picked.set(x, from);
+    x.id = to;
+    for (const [k, v] of renamed) if (v === from) renamed.set(k, to);
+    renamed.set(from, to);
+    eachLink(S, now);
+    // history written since the record was made; none of it is in the database yet (see `held`)
+    for (const a of S.audit || []) if (a.t >= x.created) a.text = swap(a.text);
+    for (const d of S.deals || []) if ((d.act || []).some((a: Obj) => str(a.text).includes(from))) {
+      const cs = activityCodes(d), old = snap.get('activities');
+      d.act.forEach((a: Obj, i: number) => { if (a.t >= x.created && !a.dbId && !old?.has(cs[i])) a.text = swap(a.text); });
+    }
+  }
+
+  // Puts new deals or leads in the database. They are only ever added: if a number is taken the database skips the row
+  // (also when it belongs to a deal this person may not see), and the record tries again with the next free number.
+  async function addNew(S: Obj, table: 'deals' | 'leads'): Promise<number> {
+    const { sb, ws } = ctx, spec = SPECS.find((x) => x.table === table)!, prefix = table === 'deals' ? 'D-' : 'L-', known = table === 'deals' ? maps.deal : maps.lead;
+    const moved: Moved[] = [];
+    let writes = 0;
+    try {
+      for (let tries = 1; ; tries++) {
+        const list: Obj[] = S[table] || [];
+        if (list.every((x) => !x.id || known.has(x.id))) return writes;
+        const open = waiting(S), rows = spec.rows(S, maps, ctx);
+        const todo = list.map((x, i) => ({ x, row: rows[i] })).filter(({ x, row }) => x.id && !known.has(x.id) && !open.has(row.extra?.deal));   // a lead waits for its deal
+        const taken: Obj[] = [];
+        for (let i = 0; i < todo.length; i += 100) {
+          const part = todo.slice(i, i + 100);
+          for (const { x } of part) if (!rowIds.has(x)) rowIds.set(x, crypto.randomUUID());
+          const { data, error } = await sb.from(table).upsert(part.map(({ x, row }) => ({ ...row, id: rowIds.get(x) })), { onConflict: spec.conflict, ignoreDuplicates: true }).select('id,code');
+          if (error) throw new Error(error.message);
+          const added = new Set((data as Obj[]).map((r) => r.id)), left = part.filter(({ x }) => !added.has(rowIds.get(x)));
+          writes += part.length - left.length;
+          // skipped: either the number is someone else's, or this very record was saved before and the answer got lost
+          const own = new Set<string>();
+          if (left.length) {
+            const { data: found, error: fe } = await sb.from(table).select('id,code').eq('workspace_id', ws).in('id', left.map(({ x }) => rowIds.get(x)!));
+            if (fe) throw new Error(fe.message);
+            for (const r of found as Obj[]) own.add(r.id);
+          }
+          if (!snap.has(table)) snap.set(table, new Map());
+          for (const { x, row } of part) {
+            const id = rowIds.get(x)!;
+            if (added.has(id)) snap.get(table)!.set(x.id, JSON.stringify(row)); else if (!own.has(id)) { taken.push(x); continue; }
+            spec.returning!([{ id, code: x.id }], maps);
+            if (picked.has(x)) moved.push({ from: picked.get(x)!, to: x.id });
+          }
+        }
+        if (!taken.length) return writes;
+        if (tries >= TRIES) throw new Error(`no free number found after ${TRIES} tries`);
+        // the highest number in the workspace, records this person may not see included
+        const { data: top, error } = await sb.rpc('crm_code_floor', { ws });
+        if (error) throw new Error('the next free number could not be checked: ' + error.message);
+        if (!Number.isFinite(top?.[prefix])) throw new Error('the next free number could not be checked');
+        let n = Math.max(top[prefix], ...(S[table] as Obj[]).map((x) => +str(x.id).slice(2) || 0));
+        for (const x of taken) rename(S, x, prefix + ++n);
+      }
+    } finally { if (moved.length) onMoved(moved); }
+  }
+
   async function flush(S: Obj, initial = false) {
     const errors: string[] = [];
     let writes = 0;
@@ -421,22 +508,29 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
     if (!canWrite(ctx)) return { errors, writes };   // read-only roles never save
     const owner = ctx.role === 'owner', global = isGlobal(ctx);
 
-    if (owner) {
-      const w = workspaceRow(S); const j = JSON.stringify(w);
-      if (j !== wsSnap) {
-        const { error } = await sb.from('workspaces').update(w).eq('id', ws);
-        if (error) errors.push('workspace: ' + error.message); else { wsSnap = j; writes++; }
-      }
-    }
+    if (renamed.size) eachLink(S, now);   // a form that was open while a number changed may have saved the old one
     const deletes: [Spec, string[]][] = [];
     for (const spec of SPECS) {
+      if (spec.table === 'leads') {   // people and lenders are saved; everything after this can point to a deal or lead
+        for (const table of ['deals', 'leads'] as const) try { writes += await addNew(S, table); } catch (e: any) { errors.push(`${table}: ${e?.message || e}`); }
+        let early = false; const open = waiting(S);   // calling lists and voicemails are in the workspace row
+        eachLink({ voicemails: S.voicemails, listFiles: S.listFiles }, (code) => { early ||= open.has(code); return code; });
+        const w = workspaceRow(S), j = JSON.stringify(w);
+        if (owner && !early && j !== wsSnap) {
+          const { error } = await sb.from('workspaces').update(w).eq('id', ws);
+          if (error) errors.push('workspace: ' + error.message); else { wsSnap = j; writes++; }
+        }
+      }
       if (spec.ownerOnly && !owner) continue;
       if ((spec.table === 'members' || spec.table === 'fundings') && !global) continue;   // people and commissions: Global Admin only
+      // rows of, or pointing to, a deal or lead that is not in the database yet wait until it is
+      const open = waiting(S), held = (r: Obj) => open.size > 0 && ((spec.table === 'deals' || spec.table === 'leads') && open.has(r.code)
+        || [r.extra?.deal, r.extra?.id, r.context?.d, r.context?.l].some((c) => open.has(c)) || !!str(r.action ?? (spec.table === 'activities' ? r.body : '')).match(/\b[DL]-\d+\b/g)?.some((c: string) => open.has(c)));
       const desired = spec.rows(S, maps, ctx).filter((r) => keyed(spec, r));
       const prev = snap.get(spec.table) || new Map<string, string>();
       const next = new Map<string, string>();
       const changed: Obj[] = [];
-      for (const r of desired) { const k = rowKey(spec, r); const j = JSON.stringify(r); next.set(k, j); if (prev.get(k) !== j) changed.push(r); }
+      for (const r of desired) { const k = rowKey(spec, r); if (held(r)) { if (prev.has(k)) next.set(k, prev.get(k)!); continue; } const j = JSON.stringify(r); next.set(k, j); if (prev.get(k) !== j) changed.push(r); }
       const gone = [...prev.keys()].filter((k) => !next.has(k));
       let ok = true;
       for (let i = 0; i < changed.length; i += 500) {
@@ -485,7 +579,7 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
   }
 
   return {
-    prime,
+    prime, now, saved,
     // called on every save(); batches quick bursts of changes
     persist(S: Obj) {
       try { if (S?.settings?.theme) localStorage.setItem(THEME_KEY, S.settings.theme); } catch { /* ignore */ }

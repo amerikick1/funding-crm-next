@@ -8,6 +8,9 @@ const ago = (t: string) => {
   return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
+// a new deal has its final number after its first save; until then notes wait, so they never go to another deal
+const savedCode = async (deal: string): Promise<string> => window.__CRM_BOOT?.saved?.(deal) ?? deal;
+
 export function DealNotes({ deal }: { deal: string }) {
   const [data, setData] = useState<any>(null);
   const [text, setText] = useState('');
@@ -18,7 +21,9 @@ export function DealNotes({ deal }: { deal: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
 
   const load = useCallback(async () => {
-    const r = await fetch(`/api/deals/notes?deal=${encodeURIComponent(deal)}`, { cache: 'no-store' });
+    let code = deal;
+    try { code = await savedCode(deal); } catch (e) { setData({ error: (e as Error).message, notes: [], members: [] }); return; }
+    const r = await fetch(`/api/deals/notes?deal=${encodeURIComponent(code)}`, { cache: 'no-store' });
     const j = await r.json().catch(() => ({}));
     setData(r.ok ? j : { error: j.error || `Error ${r.status}`, notes: [], members: [] });
   }, [deal]);
@@ -44,7 +49,7 @@ export function DealNotes({ deal }: { deal: string }) {
     if (!text.trim()) return;
     setBusy(true); setMsg('');
     try {
-      const r = await fetch('/api/deals/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deal, body: text, mentions: tags }) });
+      const r = await fetch('/api/deals/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deal: await savedCode(deal), body: text, mentions: tags }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
       setText(''); setTags([]);

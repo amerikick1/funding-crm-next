@@ -178,7 +178,7 @@ export function DealPage({ id }: { id: string }) {
   const [actFrom, setActFrom] = useState(''), [actTo, setActTo] = useState('');
   const owner = isGlobal(session); // only a Global Admin may edit a funding by hand or delete (the database checks it too)
   // Same tab title as the original: the business name.
-  const title = crm ? (crm.S.deals.find((x: any) => x.id === id)?.business || 'Deal') + ' · ' + crm.S.settings.company : '';
+  const title = crm ? (crm.h.deal(id)?.business || 'Deal') + ' · ' + crm.S.settings.company : '';
   useEffect(() => {
     if (!title) return;
     // Next.js writes the layout's default title after navigation; put the business name back whenever that happens.
@@ -190,7 +190,7 @@ export function DealPage({ id }: { id: string }) {
   }, [title]);
   if (!crm) return <Loading />;
   const S = crm.S as any, h = crm.h;
-  const d = S.deals.find((x: any) => x.id === id);
+  const d = h.deal(id);   // also finds a new deal by the number it had before its first save
   if (!d) {
     return (
       <main className="view">

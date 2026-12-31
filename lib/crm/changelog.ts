@@ -4,6 +4,13 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-31', title: 'New deals and leads never overwrite existing ones', what: [
+    'If the number of a new deal or lead was just taken (by a teammate, Jotform or Gmail), it gets the next free number. Its notes, documents, tasks and links move with it, and a message shows the new number.',
+    'This also works when a sales rep cannot see the deal that has the number.',
+    'If no free number can be found, "Not saved" shows, the new deal stays on the screen and nothing is written over.',
+    'Notes, Mark Funded, lender emails, webhooks and AI reading wait until a new deal has its final number.',
+    'The renewals import takes the next free number too, instead of failing.',
+  ], before: 'Two people creating a deal around the same time could get the same number, and the second deal replaced the first. A sales rep got stuck on "Not saved" instead.', commits: [] },
   { date: '2026-12-31', title: 'Audit history is never deleted by saving', what: [
     'Saving the CRM no longer deletes old audit entries. All of them stay in the database.',
     'The CRM opens with the newest 800 audit entries, so it does not get slower as the history grows. The audit page shows and searches those.',

@@ -15,7 +15,7 @@ const BUILD_V = process.env.NEXT_PUBLIC_BUILD || 'b20261230a';
 const ENGINE = '/legacy/crm-engine.js?v=' + BUILD_V;
 
 declare global {
-  interface Window { __CRM_BOOT?: { S: any; floor: Record<string, number>; persist: (S: any) => void; timeline?: Timeline }; __crmAssets?: ReturnType<typeof createAssets>; __crmSample?: ReturnType<typeof createSample>; __crmHook?: typeof sendHook; __crmDraft?: (deal: string, lenders: string[]) => Promise<any>; __CRM_SEED?: any }
+  interface Window { __CRM_BOOT?: { S: any; floor: Record<string, number>; persist: (S: any) => void; timeline?: Timeline; now?: (code: string) => string; saved?: (code: string) => Promise<string> }; __crmAssets?: ReturnType<typeof createAssets>; __crmSample?: ReturnType<typeof createSample>; __crmHook?: typeof sendHook; __crmDraft?: (deal: string, lenders: string[]) => Promise<any>; __CRM_SEED?: any }
 }
 
 // Loads the workspace from Supabase, hands it to the CRM engine, and saves every change back.
@@ -53,7 +53,14 @@ export function DataBoot() {
         for (let i = 0; !initialized && i < 2; i++) { await timeline.catch(() => {}); await new Promise((r) => setTimeout(r, 1500)); ({ S, initialized, maps, timeline } = await load(ctx)); }
         // before setup, leftover rows from a failed attempt are cleared, so numbering starts fresh
         const floor = initialized ? ((floorRes.data as unknown as Record<string, number>) || {}) : {};
-        const sync = createSync(ctx, maps, setStatus);
+        const sync = createSync(ctx, maps, setStatus, (moved) => {
+          // a number was taken: the address follows without a reload, and the pages show the new number
+          const here = location.pathname + location.search, there = here.replace(/\b[DL]-\d+\b/g, sync.now);
+          if (there !== here) history.replaceState(null, '', there);
+          if (!window.__CRM) return;
+          window.__CRM.v++; window.dispatchEvent(new Event('crm:change'));
+          window.dispatchEvent(new CustomEvent('crm:moved', { detail: moved }));
+        });
 
         if (!initialized) {
           // anyone may be the first to log in: the starting setup runs for them too
@@ -74,14 +81,18 @@ export function DataBoot() {
           };
         } else {
           sync.prime(S!);
-          window.__crmAssets = createAssets(sb, session.workspaceId, maps.deal);
+          window.__crmAssets = createAssets(sb, session.workspaceId, maps.deal, sync.saved);
+          // emails and webhooks carry the deal's number, so for a new deal they wait until it is final
+          const draft = window.__crmDraft!;
+          window.__crmDraft = async (deal, lenders) => draft(await sync.saved(deal), lenders);
+          window.__crmHook = async (event, data: any, urls) => sendHook(event, data?.id ? { ...data, id: await sync.saved(data.id) } : data, urls);
           const follow = followTimeline(timeline, () => readTimeline(ctx), (rows) => addTimeline(window.__CRM?.S ?? S!, maps, rows), (t) => {
             setTl(t.state);
             // tell the pages to update; never the engine's own render(), which would replace what someone is typing
             if (window.__CRM) { window.__CRM.v++; window.dispatchEvent(new Event('crm:change')); }
           });
           setTl(follow.state);
-          window.__CRM_BOOT = { S, floor, persist: (x) => sync.persist(x), timeline: follow };
+          window.__CRM_BOOT = { S, floor, persist: (x) => sync.persist(x), timeline: follow, now: sync.now, saved: sync.saved };
           addEventListener('beforeunload', (e) => { if (sync.busy()) e.preventDefault(); });
           if (cleanUpsWaiting(S)) await follow.ready;   // a one-time clean-up still has to run, and it may need the timeline
         }
