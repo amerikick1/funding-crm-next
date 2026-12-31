@@ -39,7 +39,7 @@ export default function SignupPage() {
   return (
     <AuthFrame
       title="Create your account"
-      sub="The first person to sign up becomes the workspace owner. Agents join from an invite and see only their own leads and deals."
+      sub="Only @allstatefundpros.com emails can join. New accounts start as Read-only. A Global Admin can change your role later."
       foot={<>Already have an account? <Link href="/login">Log in</Link></>}
     >
       <GoogleButton label="Sign up with Google" />

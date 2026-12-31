@@ -4,6 +4,13 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2027-01-01', title: 'Only company emails can join, new people are Read-only', what: [
+    'Only @allstatefundpros.com emails can join the CRM. Everyone else is refused, even with an invite.',
+    'Everyone new starts as Read-only. A Global Admin can give them another role on the Permissions page.',
+    'A Sales Rep on the team list who logs in for the first time becomes Read-only. Other roles stay.',
+    'The "New person joined" alert says they joined as Read-only and can\'t change anything.',
+    'People who already have a login are not changed.',
+  ], before: 'Anyone with a confirmed email could join, and started as a Sales Rep who can make changes.', commits: [] },
   { date: '2026-12-31', title: 'New deals and leads never overwrite existing ones', what: [
     'If the number of a new deal or lead was just taken (by a teammate, Jotform or Gmail), it gets the next free number. Its notes, documents, tasks and links move with it, and a message shows the new number.',
     'This also works when a sales rep cannot see the deal that has the number.',
