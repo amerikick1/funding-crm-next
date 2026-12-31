@@ -1,7 +1,6 @@
-import { Suspense } from 'react';
-import { DialerPage } from '@/components/pages/DialerPage';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Dialer · Allstate Fund Pros CRM' };
+// The Dialer was removed. Keep this redirect: without it the old engine's dialer screen would show here.
 export default function Page() {
-  return <Suspense><DialerPage /></Suspense>;
+  redirect('/');
 }

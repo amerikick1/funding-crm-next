@@ -24,7 +24,6 @@ function counts(crm: Crm) {
     fbleads: n(S.leads.filter((l: any) => l.source === 'FB Leads' && l.status === 'New').length),
     documents: n(S.deals.filter((d: any) => h.open(d) && h.missing(d).length && h.sIdx(d.stage) >= h.sIdx('APP')).length),
     tasks: n(S.tasks.filter((t: any) => !t.done && h.parseDay(t.due) <= endToday).length, true),
-    dialer: n((S.voicemails || []).filter((v: any) => !v.heard).length),
     dlq: n((S.runs || []).filter((r: any) => r.status === 'Failed').length, true),
   } as Record<string, Badge>;
 }
