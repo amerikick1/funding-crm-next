@@ -38,6 +38,7 @@ function fakeDb(tables: Record<string, Row[]>) {
         if (table === 'activities') await gate.write;
         writes.push({ table, op: q.op, rows: q.rows || [] });
         const t = (tables[table] ||= []);
+        if (q.op === 'update') { const out = t.filter((r) => q.tests.every((f: any) => f(r))); out.forEach((r) => Object.assign(r, structuredClone(q.rows[0]))); return { data: structuredClone(out), error: null }; }
         if (q.op === 'upsert') for (const r of q.rows) {
           const keys = q.conflict.split(','), old = t.find((x) => keys.every((k: string) => x[k] === r[k]));
           if (!old) t.push({ id: crypto.randomUUID(), created_at: new Date().toISOString(), ...structuredClone(r) }); else if (!q.ignore) Object.assign(old, r);
