@@ -5,7 +5,8 @@ import { SourceTags } from '@/components/crm/SourceTags';
 import * as C from '@/lib/crm/calc';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { setMine, useCrm, useMine, type Deal } from '@/lib/crm/store';
+import { setMine, timelineState, useCrm, useMine, type Deal } from '@/lib/crm/store';
+import { TimelineNote } from '@/components/crm/TimelineNote';
 import { GmailBoard } from '@/components/crm/GmailBoard';
 import { useSession } from '@/components/auth/SessionProvider';
 import { Av, DocBar, Loading, Options, PageHead, PaperBadge, ScopeSeg, StageBadge, STAGE_COLOR } from '@/components/crm/ui';
@@ -70,6 +71,8 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
   if (quick === 'stalled') rows = rows.filter(h.stalled);
   if (quick === 'lenders') rows = rows.filter(d => ['SUB', 'REV'].includes(d.stage));
   if (quick === 'offers') rows = rows.filter(d => d.stage === 'OFR');
+  const tlReady = timelineState() === 'ready', waiting = !tlReady && (quick === 'stalled' || (dateBy === 'activity' && !!(from || to)));
+  if (waiting) rows = [];   // these two need the timeline: say so instead of showing a wrong list
   rows = [...rows].sort((a, b) => h.last(b) - h.last(a));
 
   const head = (
@@ -121,6 +124,7 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
       <div className="filters">
         {QUICK.map(([k, l]) => <button key={k} className={'chip' + (quick === k ? ' on' : '')} onClick={() => setQuick(quick === k ? '' : k)}>{l}</button>)}
       </div>
+      {waiting && mode !== 'list' ? <TimelineNote /> : null}
     </>
   );
 
@@ -199,9 +203,9 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
                 <td><DocBar crm={crm} d={d} /></td>
                 <td className="num mny">{h.money(h.estComm(d))}<div className="t2">{d.funding ? 'earned' : 'estimate'}</div></td>
                 <td><span className="row" style={{ flexWrap: 'nowrap' }}><Av crm={crm} id={d.owner} /><span className="t2">{h.user(d.owner).name.split(' ')[0]}</span></span>{fundedBy(d) ? <div className="t2">funder: {fundedBy(d)}</div> : null}</td>
-                <td className="t2">{h.ago(h.last(d))}</td>
+                <td className="t2">{tlReady ? h.ago(h.last(d)) : '…'}</td>
               </tr>
-            )) : <tr><td colSpan={10} className="empty">No deals match these filters.</td></tr>}
+            )) : <tr><td colSpan={10} className="empty">{waiting ? <TimelineNote /> : 'No deals match these filters.'}</td></tr>}
           </tbody>
         </table>
         {pager(pg, rows).bar}

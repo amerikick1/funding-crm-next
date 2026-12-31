@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { useCrm } from '@/lib/crm/store';
+import { timelineState, useCrm } from '@/lib/crm/store';
 import { Av, Loading, Options, PageHead, StageBadge } from '@/components/crm/ui';
 import * as C from '@/lib/crm/calc';
 import { useSession } from '@/components/auth/SessionProvider';
@@ -95,9 +95,9 @@ function ImportExport({ crm }: { crm: any }) {
 
 function DataModel({ crm }: { crm: any }) {
   const S = crm.S, sum = (f: (d: any) => number) => S.deals.reduce((a: number, d: any) => a + f(d), 0);
-  const M: [string, number, string][] = [['Deal', S.deals.length, 'id, business, industry, city, state, product, amount, use of funds, source, owner, stage, contact, financials, document checklist, files'],
+  const M: [string, number | string, string][] = [['Deal', S.deals.length, 'id, business, industry, city, state, product, amount, use of funds, source, owner, stage, contact, financials, document checklist, files'],
     ['Submission', sum((d) => d.subs.length), 'deal, lender, date sent, status, note'], ['Offer', sum((d) => d.offers.length), 'deal, lender, amount, factor, term, payment frequency, points, status'],
-    ['Funding', C.fundingRows(S).length, 'deal, lender, amount, date, points, commission, paid, at risk, clawed back'], ['Activity', sum((d) => d.act.length), 'deal, time, type, who, text'],
+    ['Funding', C.fundingRows(S).length, 'deal, lender, amount, date, points, commission, paid, at risk, clawed back'], ['Activity', timelineState() === 'ready' ? sum((d) => d.act.length) : '…', 'deal, time, type, who, text'],
     ['Lead', S.leads.length, 'id, name, business, phone, email, city, state, product, amount, source, status, owner'],
     ['Lender', S.lenders.length, 'name, contact, products, size range, min revenue, min FICO, min time in business, max positions, restricted industries and states, points, reply time'],
     ['Contact', S.contacts.length, 'name, company, type, phone, email, notes'], ['Task', S.tasks.length, 'title, deal, due date, owner, done'],

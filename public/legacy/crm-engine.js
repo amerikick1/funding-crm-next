@@ -133,7 +133,9 @@ const need=d=>allDocKeys(d);
 // ID and voided check are asked for at contract time: they only count as missing from Offer Accepted on
 const missing=d=>{const base=new Set(docsForBase(d.product));return need(d).filter(k=>!d.docs[k]&&base.has(k)&&(!['dl','vc'].includes(k)||(S.stages.findIndex(s=>s.id==='ACC')>=0&&S.stages.findIndex(s=>s.id===d.stage)>=S.stages.findIndex(s=>s.id==='ACC'))));};
 const last=d=>Math.max(d.created||0,d.touched||0,...(d.act||[]).map(a=>a.t||0));
-const stalled=d=>open(d)&&Date.now()-last(d)>3*DAY;
+/* Timelines arrive after the CRM opens (DataBoot). Until then nobody counts as stalled. */
+const tlReady=()=>{const b=window.__CRM_BOOT;return!b||!b.timeline||b.timeline.state==='ready'},TL_WAIT='The timeline is not loaded yet. Try again in a moment.';
+const stalled=d=>tlReady()&&open(d)&&Date.now()-last(d)>3*DAY;
 const PAPER=[['fico','FICO',v=>v>=680?0:v>=620?1:v>=550?2:3,'680+ A, 620+ B, 550+ C'],['tib','Time in business',v=>v>=36?0:v>=24?1:v>=12?2:3,'36+ mo A, 24+ B, 12+ C'],['revenue','Monthly revenue',v=>v>=50000?0:v>=25000?1:v>=15000?2:3,'$50k+ A, $25k+ B, $15k+ C'],['positions','Open positions',v=>v<=1?0:v===2?1:v===3?2:3,'0-1 A, 2 B, 3 C, 4+ D'],['nsf','NSF / negative days',v=>v<=1?0:v<=3?1:v<=6?2:3,'0-1 A, 2-3 B, 4-6 C, 7+ D']];
 function paper(d){const f=d.fin||{};if(!f.revenue||!f.tib)return{g:null,why:'Needs monthly revenue and time in business'};let w=0,by=[];PAPER.forEach(([k,l,fn])=>{if(k==='fico'&&!f.fico)return;const t=fn(+f[k]||0);if(t>w){w=t;by=[l]}else if(t===w&&t>0)by.push(l)});const g='ABCD'[w];return{g,why:(w?'Graded '+g+' by '+by.join(', '):'Meets every A-paper mark')+(f.fico?'':' (no FICO on file)')}}
 const paperBadge=d=>{const p=paper(d);if(!p.g)return`<span class="badge" title="${esc(p.why)}" style="opacity:.7">No grade yet</span>`;const st={A:'background:var(--goodsoft);color:var(--good)',B:'background:#e3efff;color:#1f4fd1',C:'background:var(--warnsoft);color:var(--warn)',D:'background:#fde8e8;color:#b42318'}[p.g];return`<span class="badge" title="${esc(p.why)}" style="${st};border-color:transparent">${p.g}-paper</span>`};
@@ -605,7 +607,7 @@ function extend(S){
 }
 
 /* ---------- workflow engine ---------- */
-function runWf(w,ctx){const def=wfDef(w.id);const run={id:uid('r'),wf:w.id,t:Date.now(),target:'',status:'Success',detail:'',ctx:{d:ctx.d&&ctx.d.id,l:ctx.l&&ctx.l.id}};
+function runWf(w,ctx){if(w.id==='stall'&&!tlReady())return{status:'Not run',detail:TL_WAIT};const def=wfDef(w.id);const run={id:uid('r'),wf:w.id,t:Date.now(),target:'',status:'Success',detail:'',ctx:{d:ctx.d&&ctx.d.id,l:ctx.l&&ctx.l.id}};
   const task=(title,dl,due,owner)=>S.tasks.some(t=>!t.done&&t.title===title&&(t.deal||'')===(dl||''))?0:S.tasks.push({id:uid('t'),title,deal:dl||'',due:localISO(due),owner:owner||S.settings.user,done:false,created:Date.now(),auto:def.name});
   const d=ctx.d,l=ctx.l;
   try{switch(w.id){
@@ -674,6 +676,7 @@ function copRender(){__notify()}
 function copAnswer(q,d){
   if(q==='today'){const od=S.deals.filter(open),it=[];const ow=od.filter(x=>x.stage==='OFR');if(ow.length)it.push((ow.length===1?'1 deal has':ow.length+' deals have')+' offers waiting: '+ow.map(x=>`<a href="#deal-${esc(x.id)}">${esc(x.business)}</a>`).join(', '));const rd=od.filter(x=>x.stage==='RDY');if(rd.length)it.push(rd.length+' complete files ready to submit: '+rd.map(x=>`<a href="#deal-${esc(x.id)}">${esc(x.business)}</a>`).join(', '));const ov=S.tasks.filter(t=>!t.done&&parseDay(t.due)<startDay(Date.now()));if(ov.length)it.push(`${ov.length} overdue tasks. <a href="#tasks">Open tasks</a>`);const nl=S.leads.filter(l=>l.status==='New');if(nl.length)it.push(`${nl.length} new leads not called yet. <a href="#dialer">Start the dialer</a>`);const dl=S.runs.filter(r=>r.status==='Failed');if(dl.length)it.push(`${dl.length} automation runs failed. <a href="#dlq">Dead letters</a>`);return`<h3>Your day</h3><ul>${it.map(x=>`<li>${x}</li>`).join('')||'<li>Nothing urgent.</li>'}</ul>`}
   if(q==='pipeline'){const od=S.deals.filter(open);return`<h3>${od.length} open deals, ${short(od.reduce((a,x)=>a+x.amount,0))}</h3><ul>${S.stages.filter(s=>s.type==='open').map(s=>{const ds=od.filter(x=>x.stage===s.id);return ds.length?`<li>${esc(s.name)}: ${ds.length} (${short(ds.reduce((a,x)=>a+x.amount,0))})</li>`:''}).join('')}</ul><p class="mny">Probability-weighted commission: <b>${money(od.reduce((a,x)=>a+estComm(x)*stage(x.stage).prob,0))}</b>.</p>`}
+  if((q==='stalled'||q==='holdup')&&!tlReady())return'<p>'+TL_WAIT+'</p>';
   if(q==='stalled'){const ds=S.deals.filter(stalled).sort((a,b)=>last(a)-last(b));return`<h3>${ds.length} stalled deals</h3><ul>${ds.map(x=>`<li><a href="#deal-${esc(x.id)}">${esc(x.business)}</a>, ${esc(stage(x.stage).name)}, quiet ${Math.floor((Date.now()-last(x))/DAY)} days</li>`).join('')||'<li>None.</li>'}</ul>`}
   if(!d)return'<p>Open a deal first.</p>';
   const f=d.fin,m=missing(d),ps=preScreen(d);
@@ -1275,8 +1278,8 @@ function act(a,e){const k=a.dataset.act,id=a.dataset.id,d=id&&deal(id);
   'fit-open':()=>{fitDeal=id;render();scrollTo(0,0)},'fit-back':()=>{fitDeal='';render()},
   'export-csv':()=>download('funding-crm-deals.csv',csv([['ID','Business','Stage','Product','Amount','Industry','City','State','Contact','Phone','Email','Source','Owner','Created','Missing docs','Est. commission'],...S.deals.map(d=>[d.id,d.business,stage(d.stage).name,d.product,d.amount,d.industry,d.city,d.state,d.contact.name,d.contact.phone,d.contact.email,d.source,user(d.owner).name,localISO(d.created),missing(d).length,estComm(d)])]),'text/csv'),
   'export-comm':()=>download('funding-crm-commissions.csv',csv([['Deal','Business','Lender','Funded','Amount','Points','Commission','Rep','Paid'],...S.deals.flatMap(d=>(d.fundings&&d.fundings.length?d.fundings:d.funding?[d.funding]:[]).map(f=>[d.id,d.business,lender(f.lender).name,localISO(f.date),f.amount,f.points,f.commission,f.rep?user(f.rep).name:(f.repName||user(d.owner).name),f.paid?'Yes':'No']))]),'text/csv'),
-  'export-json':()=>{S.lastBackup=Date.now();save();download('funding-crm-backup-'+localISO(Date.now())+'.json',JSON.stringify(S),'application/json')},
-  'copy-json':()=>{S.lastBackup=Date.now();save();copy(JSON.stringify(S))},
+  'export-json':()=>{if(!tlReady())return toast(TL_WAIT);S.lastBackup=Date.now();save();download('funding-crm-backup-'+localISO(Date.now())+'.json',JSON.stringify(S),'application/json')},
+  'copy-json':()=>{if(!tlReady())return toast(TL_WAIT);S.lastBackup=Date.now();save();copy(JSON.stringify(S))},
   'import-json':()=>{filePurpose={import:1};const p=$('#filepick');p.value='';p.click()},
   reset:()=>toast('Removed: real deals are never wiped from here'),
   'clear-sample':()=>toast('Removed: real deals are never wiped from here'),

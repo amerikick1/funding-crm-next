@@ -18,6 +18,9 @@ type Sb = SupabaseClient<any, any, any>;
 type Obj = Record<string, any>;
 export type SyncStatus = { state: 'idle' | 'saving' | 'saved' | 'error'; message?: string; at?: number };
 
+// How many tables are read at the same time while the CRM opens (26 at once spiked the free database's memory).
+export const READS_AT_ONCE = 4;
+
 const DOC_KEYS = ['app', 'bs1', 'bs2', 'bs3', 'dl', 'vc', 'eq', 'tax', 'pl', 'ds', 'ar', 'stips'];
 const isBsKey = (k: string) => /^bs[0-9]+$/.test(k);
 const KNOWN_TOP = ['v', 'settings', 'team', 'stages', 'lenders', 'deals', 'leads', 'tasks', 'intake', 'convos', 'calls',
@@ -70,11 +73,44 @@ const quarters = (sb: Sb, table: string, ws: string) => [0, 1, 2, 3].map((n) => 
 });
 const joined = (parts: Obj[][]) => parts.flat().sort((a, b) => ms(a.created_at) - ms(b.created_at));
 
-// at most `n` tables are read at the same time (26 at once spiked the free database's memory)
-async function pool<T>(jobs: (() => Promise<T>)[], n = 4): Promise<T[]> {
-  const out: T[] = new Array(jobs.length); let i = 0;
-  await Promise.all(Array.from({ length: Math.min(n, jobs.length) }, async () => { while (i < jobs.length) { const k = i++; out[k] = await jobs[k](); } }));
+// Starts the reads in the given order, at most READS_AT_ONCE at a time; one promise per read, so nobody has to wait for all of them
+function queue<T>(jobs: (() => Promise<T>)[]): Promise<T>[] {
+  const waiting: (() => Promise<void>)[] = [];
+  const out = jobs.map((job) => new Promise<T>((ok, no) => { waiting.push(() => job().then(ok, no)); }));
+  const lane = async () => { for (let next = waiting.shift(); next; next = waiting.shift()) await next(); };
+  for (let i = 0; i < READS_AT_ONCE; i++) lane();
   return out;
+}
+
+// ---------- deal timelines (read last, after the CRM can already open) ----------
+const timelineReads = (ctx: SyncCtx) => quarters(ctx.sb, canMoney(ctx) ? 'activities' : 'activities_team', ctx.ws);
+// answers only when every part has finished, so a retry never adds reads on top of ones still running
+async function wholeTimeline(parts: Promise<Obj[]>[]): Promise<Obj[]> {
+  const done = await Promise.allSettled(parts);
+  for (const p of done) if (p.status === 'rejected') throw p.reason;
+  return joined(done.map((p) => (p as PromiseFulfilledResult<Obj[]>).value));
+}
+export const readTimeline = (ctx: SyncCtx) => wholeTimeline(queue(timelineReads(ctx)));
+
+/** Adds the timeline rows to the deals. An entry made on this page meanwhile may already be among the rows (same database id
+ *  or same code): it stays the same object and is not added again. Safe to run twice. */
+export function addTimeline(S: Obj, maps: Maps, rows: Obj[]) {
+  const byDeal = new Map<string, Obj[]>();
+  for (const r of rows) if (r.deal_id) { const l = byDeal.get(r.deal_id); if (l) l.push(r); else byDeal.set(r.deal_id, [r]); }
+  const byPos = (a: Obj, b: Obj) => (a.extra?.pos ?? 0) - (b.extra?.pos ?? 0);
+  for (const d of S.deals as Obj[]) {
+    const own: Obj[] = d.act || [], cs = activityCodes(d);
+    const byId = new Map(own.filter((a) => a.dbId).map((a) => [a.dbId, a])), byCode = new Map(own.map((a, i) => [cs[i], a] as const).filter(([, a]) => !a.dbId));
+    const add: Obj[] = [];
+    for (const r of timeline(byDeal.get(maps.deal.get(d.id) || '') || [], byPos)) {
+      if (byId.has(r.id)) continue;
+      const mine = r.code ? byCode.get(r.code) : undefined;
+      if (mine) { mine.dbId = r.id; continue; }
+      const { pos: _p, by, ...e } = r.extra || {};
+      add.push({ ...e, dbId: r.id, t: ms(r.occurred_at), type: r.kind, by: by ?? (r.actor_id ? maps.memberKey.get(r.actor_id) ?? '' : ''), text: r.body });
+    }
+    if (add.length) d.act = [...own, ...add].sort((a, b) => (b.t || 0) - (a.t || 0));
+  }
 }
 
 // ---------- id maps (app id <-> database uuid) ----------
@@ -95,15 +131,15 @@ function timeline(rows: Obj[], byPos: (a: Obj, b: Obj) => number) {
 // =====================================================================================
 // LOAD: database -> S
 // =====================================================================================
-export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: boolean; maps: Maps }> {
+// `S` comes back with empty timelines; `timeline` brings their rows later, for addTimeline().
+export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: boolean; maps: Maps; timeline: Promise<Obj[]> }> {
   const { sb, ws } = ctx, money = canMoney(ctx);
   const maps = newMaps();
   const { data: w, error: we } = await sb.from('workspaces').select('*').eq('id', ws).single();
   if (we) throw new Error('workspace: ' + we.message);
 
-  const parts = await pool([
-    ...quarters(sb, money ? 'activities' : 'activities_team', ws),   // the biggest tables first
-    ...quarters(sb, 'documents', ws),
+  const reads = queue([
+    ...quarters(sb, 'documents', ws),   // the biggest table first
     () => all(sb, 'members', ws),
     () => all(sb, 'pipeline_stages', ws),
     () => all(sb, 'workflows', ws),
@@ -127,10 +163,13 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
     () => all(sb, 'ads', ws),
     () => all(sb, 'automation_runs', ws).catch(() => []),
     () => all(sb, 'audit_log', ws).catch(() => []),
-    () => all(sb, 'do_not_call', ws)]);
-  const activities = joined(parts.slice(0, 4)), documents = joined(parts.slice(4, 8));
+    () => all(sb, 'do_not_call', ws),
+    ...timelineReads(ctx)]);   // last: opening does not wait for these
+  const timeline = wholeTimeline(reads.slice(-4));
+  timeline.catch(() => { /* reported by whoever waits for it */ });
+  const parts = await Promise.all(reads.slice(0, -4)), documents = joined(parts.slice(0, 4));
   const [members, stages, workflows, rules, integrations, webhooks, numbers, lenders, glog, leads, deals, subs, offers, fundings,
-    tasks, contacts, intake, calls, convos, campaigns, ads, runs, audit, dnc] = parts.slice(8);
+    tasks, contacts, intake, calls, convos, campaigns, ads, runs, audit, dnc] = parts.slice(4);
 
   for (const m of members) { const key = m.legacy_key || m.id; maps.member.set(key, m.id); maps.memberKey.set(m.id, key); if (m.user_id) maps.withAccount.add(key); }
   for (const l of lenders) { maps.lender.set(l.code, l.id); maps.lenderCode.set(l.id, l.code); }
@@ -139,7 +178,7 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
 
   // a workspace that already holds any data counts as set up, so whoever logs in sees everything
   const initialized = !!w.initialized_at || deals.length > 0 || lenders.length > 0 || leads.length > 0 || members.length > 1;
-  if (!initialized) return { S: null, initialized, maps };
+  if (!initialized) return { S: null, initialized, maps, timeline };
 
   const mk = (id: string | null) => (id ? maps.memberKey.get(id) ?? '' : '');
   const lc = (id: string | null) => (id ? maps.lenderCode.get(id) ?? '' : '');
@@ -150,7 +189,7 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
   const byPos = (a: Obj, b: Obj) => (a.extra?.pos ?? 0) - (b.extra?.pos ?? 0);
   const newest = (col: string) => (a: Obj, b: Obj) => ms(b[col]) - ms(a[col]);
   const group = (rows: Obj[], key: string) => { const g = new Map<string, Obj[]>(); for (const r of rows) { const k = r[key]; if (!g.has(k)) g.set(k, []); g.get(k)!.push(r); } return g; };
-  const subsBy = group(subs, 'deal_id'), offersBy = group(offers, 'deal_id'), docsBy = group(documents, 'deal_id'), actsBy = group(activities.filter((a) => a.deal_id), 'deal_id');
+  const subsBy = group(subs, 'deal_id'), offersBy = group(offers, 'deal_id'), docsBy = group(documents, 'deal_id');
   // several fundings per deal, oldest first; d.funding stays the newest one (same object) for older code
   const fundBy = new Map<string, Obj[]>();
   for (const f of [...fundings].sort((a, b) => (ms(a.funded_at) || 0) - (ms(b.funded_at) || 0))) { const l = fundBy.get(f.deal_id) || []; l.push(f); fundBy.set(f.deal_id, l); }
@@ -192,7 +231,7 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
         subs: [...(subsBy.get(d.id) || []).map((s) => ({ ...ex(s), pos: s.extra?.pos ?? 0, id: s.code, lender: lc(s.lender_id), date: ms(s.submitted_at), status: s.status, note: s.note, sheetRow: s.sheet_row })), ...(subsUnlinked || [])].sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).map(({ pos: _p, ...s }) => s),
         offers: [...(offersBy.get(d.id) || []).map((o) => ({ ...ex(o), pos: o.extra?.pos ?? 0, id: o.code, lender: lc(o.lender_id), amount: num(o.amount), factor: num(o.factor), term: o.term, freq: o.frequency, points: num(o.points), status: o.status, date: ms(o.offered_at) })), ...(offersUnlinked || [])].sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).map(({ pos: _p, ...o }) => o),
         funding: f, fundings: fl,
-        act: timeline(actsBy.get(d.id) || [], byPos).map((a) => { const { pos: _p, by, ...e } = a.extra || {}; return { ...e, dbId: a.id, t: ms(a.occurred_at), type: a.kind, by: by ?? mk(a.actor_id), text: a.body }; }),
+        act: [],   // filled by addTimeline()
         ref: d.external_ref, sourceRaw: d.source_raw, agent: x.agent ?? (d.agent_name || null),
       };
     }),
@@ -219,7 +258,7 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
     notifRead: ls.notifRead ?? [], extraProducts: ls.extraProducts ?? [], prodSet: ls.prodSet ?? {}, imported: ls.imported ?? [],
     voicemails: ls.voicemails ?? [], ...(ls.pdocs ? { pdocs: ls.pdocs } : {}),
   };
-  return { S, initialized, maps };
+  return { S, initialized, maps, timeline };
 }
 
 // =====================================================================================

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// Opening the CRM: activities and documents are read in four parts at once. These tests prove that every row still
+// Opening the CRM: activities and documents are read in four parts at once, activities after the CRM has opened
+// (more about that in timeline.test.ts). These tests prove that every row still
 // arrives exactly once and that saving afterwards never touches rows it should not. The database is a fake in memory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +17,9 @@ registerHooks({
     return next(s, c);
   },
 });
-const { load, createSync } = await import('../lib/crm/sync.ts');
+const { addTimeline, load, createSync } = await import('../lib/crm/sync.ts');
+// opens the CRM and waits for the timeline too
+async function loadAll(c: any) { const r = await load(c); addTimeline(r.S!, r.maps, await r.timeline); return r; }
 
 type Row = Record<string, any>;
 const WS = 'ws-1', ME = 'member-1';
@@ -86,7 +89,7 @@ async function save(sync: any, S: any) { sync.persist(S); while (sync.busy()) aw
 
 test('23,000 activities and 15,000 documents all arrive exactly once, 4 reads at a time', async () => {
   const acts = make(23000, activity), docs = make(15000, document), db = fakeDb(workspace(acts, docs));
-  const { S } = await load(ctx(db.sb));
+  const { S } = await loadAll(ctx(db.sb));
   assert.deepEqual(actIds(S), acts.map((a) => a.id).sort());
   assert.deepEqual(files(S), filesIn(docs));
   for (const d of S!.deals) for (let i = 1; i < d.act.length; i++) assert.ok(d.act[i - 1].t >= d.act[i].t, 'timeline is newest first');
@@ -98,7 +101,7 @@ test('nothing is skipped or repeated at page ends and at the edges of the four p
     const ids = ['0', '4', '8', 'c'].flatMap((first) => Array.from({ length: size }, (_, i) => `${first}0000000-0000-0000-0000-${hex(i, 12)}`));   // the first id is exactly on the edge
     if (size) ids.push('3fffffff-ffff-ffff-ffff-ffffffffffff', '7fffffff-ffff-ffff-ffff-ffffffffffff', 'bfffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff');
     const acts = ids.map((id, n) => activity(id, n, 500)), docs = ids.map((id, n) => document(id, n, 500));
-    const { S } = await load(ctx(fakeDb(workspace(acts, docs)).sb));
+    const { S } = await loadAll(ctx(fakeDb(workspace(acts, docs)).sb));
     assert.deepEqual(actIds(S), [...ids].sort(), `activities, ${size} in each part`);
     assert.deepEqual(files(S), filesIn(docs), `documents, ${size} in each part`);
   }
@@ -106,7 +109,7 @@ test('nothing is skipped or repeated at page ends and at the edges of the four p
 
 test('open and save without edits: nothing is written or deleted', async () => {
   const db = fakeDb(workspace(make(5000, activity), make(5000, document)));
-  const { S, maps } = await load(ctx(db.sb)), status: any[] = [];
+  const { S, maps } = await loadAll(ctx(db.sb)), status: any[] = [];
   const sync = createSync(ctx(db.sb), maps, (s: any) => status.push(s));
   sync.prime(S!); await save(sync, S);
   assert.equal(status.at(-1).state, 'saved');
@@ -115,7 +118,7 @@ test('open and save without edits: nothing is written or deleted', async () => {
 
 test('a new note adds one activity, and editing a deal leaves its stored files alone', async () => {
   const docs = make(5000, document), tables = workspace(make(5000, activity), docs), before = filesIn(docs), db = fakeDb(tables);
-  const { S, maps } = await load(ctx(db.sb)), sync = createSync(ctx(db.sb), maps, () => {});
+  const { S, maps } = await loadAll(ctx(db.sb)), sync = createSync(ctx(db.sb), maps, () => {});
   sync.prime(S!);
   const d = S!.deals[7];
   d.act.unshift({ t: Date.now(), type: 'Note', by: 'u1', text: 'hello' });
@@ -132,16 +135,20 @@ test('a new note adds one activity, and editing a deal leaves its stored files a
   assert.equal(tables.deals[7].amount, 2000);
 });
 
-test('if one part cannot be read, loading stops with an error and nothing is saved', async () => {
-  for (const table of ['activities', 'documents']) {
-    const db = fakeDb(workspace(make(5000, activity), make(5000, document)), (t, q) => t === table && q.filters.gte?.startsWith('8'));
-    await assert.rejects(load(ctx(db.sb)), new RegExp(`${table}: connection lost`));
-    assert.deepEqual(db.writes, []);
-  }
+test('if a part of the documents cannot be read, opening stops with an error; for activities only the timeline fails', async () => {
+  const broken = (table: string) => fakeDb(workspace(make(5000, activity), make(5000, document)), (t, q) => t === table && q.filters.gte?.startsWith('8'));
+  let db = broken('documents');
+  await assert.rejects(load(ctx(db.sb)), /documents: connection lost/);
+  assert.deepEqual(db.writes, []);
+  db = broken('activities');
+  const { S, timeline } = await load(ctx(db.sb));
+  assert.equal(S!.deals.length, 500);
+  await assert.rejects(timeline, /activities: connection lost/);
+  assert.deepEqual(db.writes, []);
 });
 
 test('roles without money access still read the team view of activities', async () => {
   const db = fakeDb(workspace(make(50, activity), make(50, document)));
-  await load(ctx(db.sb, 'rep'));
+  await loadAll(ctx(db.sb, 'rep'));
   assert.ok(db.reads.includes('activities_team') && !db.reads.includes('activities'));
 });
