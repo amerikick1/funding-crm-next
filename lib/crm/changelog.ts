@@ -4,6 +4,12 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-31', title: 'Sequence emails: safe restart + On/Off button', what: [
+    'After a pause, each person gets one overdue email at most, then the normal number of days before the next one. The same address in two sequences counts as one person.',
+    'New On/Off button for sequence emails on the Nurture Sequence page. Only Global Admins see it and can use it. It asks first and shows how many people are waiting.',
+    'New Lender Outreach now follows its own days (1, 3, 7, 14, 21) and finishes after email 5.',
+    'Email Workflows are not changed.',
+  ], before: 'After a pause, all overdue emails to a person could go out minutes apart. There was no button for the switch, and a regular Admin could change it on the server.', commits: [] },
   { date: '2026-12-29', title: 'Tasks: auto off + My tasks filter', what: [
     'All automatic task workflows disabled. Tasks are now manual only — create them yourself.',
     'Tasks page defaults to "My tasks" — each person sees only their own tasks.',

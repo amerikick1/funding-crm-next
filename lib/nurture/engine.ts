@@ -8,12 +8,12 @@ import { askJson } from '@/lib/claude/server';
 import { getMails, listIds } from '@/lib/google/jotform';
 import { readNurtureSheet, type SheetMerchant } from './sheet';
 import { STMT_STEPS, hasApplication, importStatements, statementsArrived, writeStatements } from './statements';
-import { isWeekend, statementSchedule } from './schedule';
+import { addDays, isWeekend, statementSchedule } from './schedule';
 import { recoverSending } from '@/lib/jobs/recover';
 import { RENEW_STEPS, renewalStop } from '@/lib/crm/renewalSequence';
 import { writeRenewal } from './renewal';
 import { enrollStages, isStageSeq, stageEmails, stageSchedule, stageSeq, stageStop } from './stages';
-import { lenderEmailsFor } from '@/lib/nurture/lenderOutreach';
+import { LENDER_OUTREACH_KEY, LENDER_OUTREACH_STEPS, lenderEmailsFor } from '@/lib/nurture/lenderOutreach';
 import { sequence as templateSequence, personalize } from '@/lib/nurture/templates';
 import { savedFill } from '@/lib/workflows/personal';
 
@@ -46,7 +46,7 @@ const STATUS_FOR: Record<string, string> = {
 };
 const SIGN = 'Thanks,\nAlex'; // the HTML card adds the full signature (Alex Davydov, phone)
 /** Sequence 1 (offer follow-up, 6 emails / 14 days) or Sequence 2 (get bank statements, 8 emails / 4 weeks). */
-export const stepsOf = (m: any) => (m?.sequence === 'statements' ? STMT_STEPS : m?.sequence === 'renewal' ? RENEW_STEPS : stageSeq(m?.sequence)?.steps || STEPS);
+export const stepsOf = (m: any) => (m?.sequence === 'statements' ? STMT_STEPS : m?.sequence === 'renewal' ? RENEW_STEPS : m?.sequence === LENDER_OUTREACH_KEY ? LENDER_OUTREACH_STEPS : stageSeq(m?.sequence)?.steps || STEPS);
 const LABEL: Record<string, string> = { statements: 'Statements', renewal: 'Renewal / MCA Old Packages', stage_docs: 'Missing Documents / New Packages', stage_ona: 'Offer not accepted', stage_review: 'Under review', stage_accepted: 'Offer accepted', stage_funded: 'Funded', missed_payments: 'Missed Payments', no_application: 'No Application', declined: 'MCA Declined Deals', referral: 'Referral' };
 const digits = (s: string) => String(s || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 const must = <T,>(r: { data: T; error: any }, what: string): T => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
@@ -200,6 +200,48 @@ function calcNextSendAt(m: any, justSentStep: number): Date | null {
   return new Date(+start + (nextStep.day - 1) * 864e5);
 }
 
+// After a pause the planned dates have passed. Someone who is behind gets one email, then the normal days before the next.
+const LATE_MS = 3600e3;
+/** Behind = this step goes out more than an hour after its planned date. */
+function isBehind(m: any, step: number, at: number) {
+  const planned = calcNextSendAt(m, step - 1);
+  return !!planned && at > +planned + LATE_MS;
+}
+/** The earliest time for this step when the last email to this person left at `last`: the normal days between the two steps, at least 1. */
+function earliest(m: any, step: number, last: number) {
+  const steps = stepsOf(m), day = (n: number) => Math.max(1, steps.find((s) => s.step === n)?.day ?? 1);
+  return addDays(last, Math.max(1, day(step) - day(step - 1)), m.sequence === 'statements' || isStageSeq(m.sequence));
+}
+/** When the next email goes out after `step` was sent. On time: the planned date, unchanged. */
+function nextAfterSend(m: any, step: number, at: number): Date | null {
+  const planned = calcNextSendAt(m, step);
+  if (!planned || !isBehind(m, step, at)) return planned;
+  return new Date(Math.max(+planned, earliest(m, step + 1, at)));
+}
+/** Someone who is behind must wait when any sequence emailed the same address too recently. 0 = may be sent now, Infinity = another run is emailing them. */
+async function mustWaitUntil(sb: Sb, ws: string, m: any, step: number): Promise<number> {
+  const now = Date.now();
+  if (!isBehind(m, step, now)) return 0;
+  const rows = must(await sb.from('nurture_merchants').select('id, sending_step, last_contact_at, last_reply_at').eq('workspace_id', ws).eq('email', m.email), 'same address') as any[];
+  if (rows.some((r) => r.id !== m.id && r.sending_step != null)) return Infinity;
+  const out = must(await sb.from('nurture_events').select('occurred_at').eq('workspace_id', ws).eq('direction', 'out').in('merchant_id', rows.map((r) => r.id)).order('occurred_at', { ascending: false }).limit(1), 'last email') as any[];
+  // last_contact_at is also set by a reply; only our own emails count here
+  const last = Math.max(0, ...[...out.map((e) => e.occurred_at), ...rows.filter((r) => r.last_contact_at && r.last_contact_at !== r.last_reply_at).map((r) => r.last_contact_at)].map((x) => Date.parse(x)));
+  const free = last ? earliest(m, step, last) : 0;
+  return free > now ? free : 0;
+}
+
+/** How many people have an email that is due but not sent yet. One address counts once. */
+export async function waitingPeople(sb: Sb, ws: string): Promise<number> {
+  const people = new Set<string>(), now = new Date().toISOString();
+  for (let from = 0; ; from += 1000) { // Supabase gives at most 1,000 rows at a time
+    const rows = must(await sb.from('nurture_merchants').select('id, email, excluded_reason').eq('workspace_id', ws).eq('status', 'active')
+      .lte('next_send_at', now).is('sending_step', null).order('id').range(from, from + 999), 'waiting') as any[];
+    for (const r of rows) if (!r.excluded_reason) people.add(String(r.email || r.id).toLowerCase());
+    if (rows.length < 1000) return people.size;
+  }
+}
+
 function initialNextSendAt(m: any, start: Date): Date {
   if (m.sequence === 'statements') return statementSchedule(start, STMT_STEPS.length)[0];
   if (isStageSeq(m.sequence)) return stageSchedule(m.sequence, start)[0];
@@ -313,6 +355,19 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     const steps = stepsOf(m);
     if (step > steps.length) { await stopMerchant('Sequence complete'); continue; }
 
+    // Behind after a pause: never close to another sequence email to the same address
+    const postpone = async (until: number) => {
+      if (until < Infinity) await sb.from('nurture_merchants').update({ next_send_at: new Date(until).toISOString() }).eq('id', m.id).eq('emails_sent', m.emails_sent).is('sending_step', null);
+      res.skipped++;
+    };
+    try {
+      const wait = await mustWaitUntil(sb, ws, m, step);
+      if (wait) { await postpone(wait); continue; }
+    } catch (err) {
+      res.errors.push(`${m.business}: not sent, could not check their last email: ${(err as Error).message}`);
+      continue;
+    }
+
     let email: { subject: string; body: string };
     try {
       email = await generateEmailForStep(sb, ws, m, step);
@@ -324,12 +379,21 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     // Switched off while this run was going: stop here
     if (!(await sendingOn(sb, ws, res.errors))) break;
 
-    // Claim: atomic lock
+    // Claim: atomic lock. emails_sent must be unchanged: another run may have just sent this step
     const claim = must(await sb.from('nurture_merchants').update({
       sending_step: step, updated_at: new Date().toISOString(),
       extra: { ...(m.extra || {}), _sending_subject: email.subject },
-    }).eq('id', m.id).is('sending_step', null).select('id'), 'claim') as any[];
+    }).eq('id', m.id).eq('emails_sent', m.emails_sent).is('sending_step', null).select('id'), 'claim') as any[];
     if (!claim.length) continue;
+
+    // Look again now that this person is locked: another run may have emailed the same address meanwhile
+    let wait = Infinity;
+    try { wait = await mustWaitUntil(sb, ws, m, step); } catch (err) { res.errors.push(`${m.business}: not sent, could not check their last email: ${(err as Error).message}`); }
+    if (wait) {
+      await sb.from('nurture_merchants').update({ sending_step: null, extra: m.extra || {} }).eq('id', m.id);
+      await postpone(wait);
+      continue;
+    }
 
     let sent: any;
     try {
@@ -351,7 +415,7 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     }
 
     const at = new Date().toISOString();
-    const nextSend = calcNextSendAt(m, step);
+    const nextSend = nextAfterSend(m, step, Date.parse(at));
     const ex = { ...(m.extra || {}) };
     delete ex._sending_subject;
     delete ex.tries;
