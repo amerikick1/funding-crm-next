@@ -74,6 +74,9 @@ export function useCrm(): Crm | null {
   return v < 0 ? null : (window.__CRM as Crm);
 }
 
+/** Deal timelines load after the CRM opens: 'loading', then 'ready' (or 'error' until a retry works). Pages redraw on every change. */
+export const timelineState = () => (typeof window === 'undefined' ? 'ready' : window.__CRM_BOOT?.timeline?.state ?? 'ready');
+
 /* ---- Owner view / My view scope, shared by Home and Deals (same as the original's `mine`). */
 let mine = false;
 const scopeSubs = new Set<() => void>();

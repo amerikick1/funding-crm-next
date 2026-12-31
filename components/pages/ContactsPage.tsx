@@ -2,7 +2,7 @@
 import { usePager, pager } from '@/components/crm/Pager';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useCrm } from '@/lib/crm/store';
+import { timelineState, useCrm } from '@/lib/crm/store';
 import { Loading, PageHead } from '@/components/crm/ui';
 import { DocTag } from '@/components/crm/DocStatus';
 
@@ -52,7 +52,7 @@ export function ContactsPage() {
                 <td style={{ whiteSpace: 'nowrap' }}>{r.phone}</td>
                 <td className="t2">{r.email}</td>
                 <td>{(() => { const m = String(r.h || '').match(/^deal-(.+)$/); const dd = m && crm.S.deals.find((x: any) => x.id === m[1]); return dd ? <Link href={`/deals/${encodeURIComponent(dd.id)}`} style={{ textDecoration: 'none' }}><DocTag d={dd} small /></Link> : <span className="mute">—</span>; })()}</td>
-                <td className="t2">{r.last ? h.ago(r.last) : '—'}</td>
+                <td className="t2">{r.type === 'Merchant' && timelineState() !== 'ready' ? '…' : r.last ? h.ago(r.last) : '—'}</td>
                 <td>
                   <div className="row" style={{ flexWrap: 'nowrap' }}>
                     {r.h ? <Link className="btn sm" href={href(r.h)}>Open</Link> : <button className="btn sm" data-act="ct-edit" data-id={r.id}>Edit</button>}

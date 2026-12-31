@@ -8,7 +8,9 @@ import { SentProof, SourceTag } from '@/components/crm/SourceTag';
 import { Fragment, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AiReadBanner, AiFileLabel, AiProcessButton } from '@/components/crm/AiRead';
-import { useCrm, type Crm } from '@/lib/crm/store';
+import { timelineState, useCrm, type Crm } from '@/lib/crm/store';
+import { entryKey } from '@/lib/crm/timeline';
+import { TimelineNote } from '@/components/crm/TimelineNote';
 import { Av, DocBar, Loading, Options, PageHead, PaperBadge, StageBadge, TaskRow } from '@/components/crm/ui';
 import { DealNotes } from '@/components/crm/DealNotes';
 import { SourceTags } from '@/components/crm/SourceTags';
@@ -198,11 +200,12 @@ export function DealPage({ id }: { id: string }) {
   }
   crm.ui.openDeal(id);
   const tab = crm.ui.getDealTab();
+  const tlReady = timelineState() === 'ready';   // until then d.act holds only what was added on this page
   const s = C.stage(S, d.stage), f = d.fin, m = C.missing(S, d);
   const track = S.stages.filter((x: any) => x.type !== 'lost' || ['ONA', 'NAP', 'KIF'].includes(x.id) || x.id === d.stage), ci = C.sIdx(S, d.stage);
   const convo = (S.convos || []).find((c: any) => c.deal === d.id);
   const tabs: [string, string, (number | '')?][] = [['overview', 'Overview'], ['underwriting', 'Underwriting'], ['documents', 'Documents', m.length || ''], ['match', 'Lender match'],
-    ['submissions', 'Submissions', d.subs.length || ''], ['offers', 'Offers & funding', d.offers.length || ''], ['exchange', 'Exchange', convo?.msgs.length || ''], ['activity', 'Activity', d.act.filter((a: any) => !a.deleted).length], ['history', 'History']];
+    ['submissions', 'Submissions', d.subs.length || ''], ['offers', 'Offers & funding', d.offers.length || ''], ['exchange', 'Exchange', convo?.msgs.length || ''], ['activity', 'Activity', tlReady ? d.act.filter((a: any) => !a.deleted).length : ''], ['history', 'History']];
   const lname = (lid: string) => (S.lenders.find((l: any) => l.id === lid) || { name: 'Unknown lender' }).name;
 
   const actAction: ActAction = async (action, a, text) => {
@@ -307,7 +310,8 @@ export function DealPage({ id }: { id: string }) {
               <p className="note">STATUS and FUNDED columns of the submission sheet. Updated on every sheet sync.</p>
             </div> : null}
             <div className="card"><div className="hd"><h2>Recent activity</h2><button className="btn sm" data-act="tab" data-v="activity">All activity</button></div>
-              <div className="tl">{d.act.filter((a: any) => !a.deleted).slice(0, 4).map((a: any, i: number) => <ActRow key={i} crm={crm} a={a} />)}</div>
+              <div className="tl">{d.act.filter((a: any) => !a.deleted).slice(0, 4).map((a: any) => <ActRow key={entryKey(a)} crm={crm} a={a} />)}</div>
+              <TimelineNote />
             </div>
           </div>
           <div className="grid">
@@ -473,10 +477,10 @@ export function DealPage({ id }: { id: string }) {
         <div className="tw">
           <div style={{ padding: '14px 16px 6px' }}><h2>History</h2><div className="t2" style={{ margin: '2px 0 10px' }}>Who changed what, and when, field by field</div>
             <div className="seg">{([['all', 'All changes', all.length], ['people', 'People', cnt('people')], ['auto', 'Automations', cnt('auto')], ['imports', 'Imports', cnt('imports')]] as [string, string, number][]).map(([k, l, n]) => (
-              <button key={k} className={histF === k ? 'on' : ''} data-act="hist-f" data-v={k}>{l} · {n}</button>
+              <button key={k} className={histF === k ? 'on' : ''} data-act="hist-f" data-v={k}>{l}{tlReady ? ` · ${n}` : ''}</button>
             ))}</div>
           </div>
-          {ch.length ? null : <p className="mute" style={{ padding: '0 16px 16px' }}>No changes recorded for this filter.</p>}
+          {!tlReady ? <div style={{ padding: '0 16px 16px' }}><TimelineNote /></div> : ch.length ? null : <p className="mute" style={{ padding: '0 16px 16px' }}>No changes recorded for this filter.</p>}
           <table className="stack">
             <thead><tr><th>When</th><th>Type</th><th>Change</th><th>By</th></tr></thead>
             <tbody>{pager(pgH, ch).items.map((a: any, i: number) => (
@@ -491,7 +495,7 @@ export function DealPage({ id }: { id: string }) {
           {pager(pgH, ch).bar}
         </div>
         <div className="card"><h2 style={{ marginBottom: 10 }}>Time in each stage</h2>
-          <div className="list">{marks.map((mk, i) => {
+          <div className="list">{!tlReady ? <TimelineNote /> : marks.map((mk, i) => {
             const end = marks[i + 1] ? marks[i + 1].t : Date.now(), days = (end - mk.t) / C.DAY;
             return <div key={i}><span className={'dot ' + (i === marks.length - 1 ? '' : 'g')} /><div style={{ flex: 1 }}><div className="t1">{mk.name}</div><div className="t2">{C.fdate(mk.t)}</div></div><span className="t2">{days < 1 ? Math.max(1, Math.round(days * 24)) + 'h' : Math.round(days) + 'd'}</span></div>;
           })}</div>
@@ -525,13 +529,13 @@ export function DealPage({ id }: { id: string }) {
           <div className="row" style={{ gap: 12, flexWrap: 'wrap', margin: '14px 0 24px' }}>
             <label className="row t2" style={{ gap: 6 }}>From <input type="date" className="inp" style={{ width: 'auto' }} value={actFrom} max={actTo || undefined} onChange={(e) => setActFrom(e.target.value)} /></label>
             <label className="row t2" style={{ gap: 6 }}>To <input type="date" className="inp" style={{ width: 'auto' }} value={actTo} min={actFrom || undefined} onChange={(e) => setActTo(e.target.value)} /></label>
-            {actFrom || actTo ? <><button type="button" className="btn sm" onClick={() => { setActFrom(''); setActTo(''); }}>Clear dates</button><span className="t2">{shown.length} of {active.length}</span></> : null}
+            {actFrom || actTo ? <><button type="button" className="btn sm" onClick={() => { setActFrom(''); setActTo(''); }}>Clear dates</button>{tlReady ? <span className="t2">{shown.length} of {active.length}</span> : null}</> : null}
           </div>
-          {!sorted.length ? <p className="mut" style={{ margin: 0 }}>{actFrom || actTo ? 'No activity on these dates.' : 'No activity yet.'}</p> : null}
+          {!tlReady ? <TimelineNote /> : !sorted.length ? <p className="mut" style={{ margin: 0 }}>{actFrom || actTo ? 'No activity on these dates.' : 'No activity yet.'}</p> : null}
           <div className="tl">{pager(pgA, sorted).items.map((a: any, i: number, all: any[]) => {
             const head = (x: any) => (x.pinned_by ? 'Pinned' : dayText(x.t));
             return (
-              <Fragment key={a.dbId || `${a.t}-${i}`}>
+              <Fragment key={entryKey(a)}>
                 {i === 0 || head(all[i - 1]) !== head(a) ? <h3 style={{ margin: i ? '28px 0 10px' : '0 0 10px', padding: '0 14px', fontSize: 13, color: 'var(--mute)' }}>{head(a)}</h3> : null}
                 <ActRow crm={crm} a={a} onAction={canWrite(session) ? actAction : undefined} canEdit={canWrite(session)} canDelete={owner} thread={threads.get(threadOf(a.text))} />
               </Fragment>

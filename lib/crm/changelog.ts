@@ -4,6 +4,12 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-31', title: 'The CRM opens before the timeline arrives', what: [
+    'The CRM opens without waiting for deal timelines. They load in the background and appear by themselves.',
+    'Until then you see "Loading timeline…". No deal counts as stalled, the Stalled deal nudge does not run and a backup cannot be downloaded.',
+    'If the timeline cannot be loaded, an error with a Retry button shows. Everything else keeps working.',
+    'Notes added before the timeline arrives are saved once and stay visible.',
+  ], before: 'Every page waited until all timelines were loaded, and the CRM code was only downloaded after that.', commits: [] },
   { date: '2026-12-31', title: 'Sequence emails: safe restart + On/Off button', what: [
     'After a pause, each person gets one overdue email at most, then the normal number of days before the next one. The same address in two sequences counts as one person.',
     'New On/Off button for sequence emails on the Nurture Sequence page. Only Global Admins see it and can use it. It asks first and shows how many people are waiting.',

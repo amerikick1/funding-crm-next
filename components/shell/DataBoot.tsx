@@ -4,26 +4,32 @@ import { createAssets } from '@/lib/crm/assets';
 import { createSample } from '@/lib/crm/sample';
 import { sendHook } from '@/lib/crm/hooks';
 import { useEffect, useRef, useState } from 'react';
+import { preload } from 'react-dom';
 import Script from 'next/script';
 import { createClient } from '@/lib/supabase/client';
 import { useSession } from '@/components/auth/SessionProvider';
-import { createSync, load, type SyncStatus } from '@/lib/crm/sync';
+import { addTimeline, createSync, load, readTimeline, type SyncStatus } from '@/lib/crm/sync';
+import { cleanUpsWaiting, followTimeline, type Timeline } from '@/lib/crm/timeline';
 
 const BUILD_V = process.env.NEXT_PUBLIC_BUILD || 'b20261230a';
+const ENGINE = '/legacy/crm-engine.js?v=' + BUILD_V;
 
 declare global {
-  interface Window { __CRM_BOOT?: { S: any; floor: Record<string, number>; persist: (S: any) => void }; __crmAssets?: ReturnType<typeof createAssets>; __crmSample?: ReturnType<typeof createSample>; __crmHook?: typeof sendHook; __crmDraft?: (deal: string, lenders: string[]) => Promise<any>; __CRM_SEED?: any }
+  interface Window { __CRM_BOOT?: { S: any; floor: Record<string, number>; persist: (S: any) => void; timeline?: Timeline }; __crmAssets?: ReturnType<typeof createAssets>; __crmSample?: ReturnType<typeof createSample>; __crmHook?: typeof sendHook; __crmDraft?: (deal: string, lenders: string[]) => Promise<any>; __CRM_SEED?: any }
 }
 
 // Loads the workspace from Supabase, hands it to the CRM engine, and saves every change back.
-// The engine script only starts once the data is here, so nothing is ever read from or written to
-// browser storage. A brand-new workspace gets the CRM's starting data imported once, by the owner.
+// The engine script is downloaded early but only starts once the data is here, so nothing is ever read from or
+// written to browser storage. Deal timelines follow in the background (lib/crm/timeline.ts).
+// A brand-new workspace gets the CRM's starting data imported once, by the owner.
 export function DataBoot() {
   const session = useSession()!;
   const [phase, setPhase] = useState<'loading' | 'ready' | 'waiting' | 'importing' | 'error'>('loading');
   const [status, setStatus] = useState<SyncStatus>({ state: 'idle' });
   const [error, setError] = useState('');
+  const [tl, setTl] = useState<Timeline['state']>('ready');
   const started = useRef(false);
+  preload(ENGINE, { as: 'script' });
 
   useEffect(() => {
     if (started.current) return;
@@ -43,8 +49,8 @@ export function DataBoot() {
       try {
         const sb = createClient();
         const ctx = { sb, ws: session.workspaceId, myMemberId: session.memberId, role: session.role, access: session.access };
-        let [{ S, initialized, maps }, floorRes] = await Promise.all([load(ctx), sb.rpc('crm_code_floor', { ws: session.workspaceId })]);
-        for (let i = 0; !initialized && i < 2; i++) { await new Promise((r) => setTimeout(r, 1500)); ({ S, initialized, maps } = await load(ctx)); }
+        let [{ S, initialized, maps, timeline }, floorRes] = await Promise.all([load(ctx), sb.rpc('crm_code_floor', { ws: session.workspaceId })]);
+        for (let i = 0; !initialized && i < 2; i++) { await timeline.catch(() => {}); await new Promise((r) => setTimeout(r, 1500)); ({ S, initialized, maps, timeline } = await load(ctx)); }
         // before setup, leftover rows from a failed attempt are cleared, so numbering starts fresh
         const floor = initialized ? ((floorRes.data as unknown as Record<string, number>) || {}) : {};
         const sync = createSync(ctx, maps, setStatus);
@@ -69,8 +75,15 @@ export function DataBoot() {
         } else {
           sync.prime(S!);
           window.__crmAssets = createAssets(sb, session.workspaceId, maps.deal);
-          window.__CRM_BOOT = { S, floor, persist: (x) => sync.persist(x) };
+          const follow = followTimeline(timeline, () => readTimeline(ctx), (rows) => addTimeline(window.__CRM?.S ?? S!, maps, rows), (t) => {
+            setTl(t.state);
+            // tell the pages to update; never the engine's own render(), which would replace what someone is typing
+            if (window.__CRM) { window.__CRM.v++; window.dispatchEvent(new Event('crm:change')); }
+          });
+          setTl(follow.state);
+          window.__CRM_BOOT = { S, floor, persist: (x) => sync.persist(x), timeline: follow };
           addEventListener('beforeunload', (e) => { if (sync.busy()) e.preventDefault(); });
+          if (cleanUpsWaiting(S)) await follow.ready;   // a one-time clean-up still has to run, and it may need the timeline
         }
         setPhase('ready');
       } catch (e: any) {
@@ -85,10 +98,11 @@ export function DataBoot() {
       {phase === 'ready' || phase === 'importing' ? (
         <>
           <Script id="crm-table-labels" src={"/legacy/table-labels.js?v=" + BUILD_V} strategy="afterInteractive" />
-          <Script id="crm-engine" src={"/legacy/crm-engine.js?v=" + BUILD_V} strategy="afterInteractive" />
+          <Script id="crm-engine" src={ENGINE} strategy="afterInteractive" />
         </>
       ) : null}
-      {phase === 'loading' && <Banner>Loading your CRM data…</Banner>}
+      {phase === 'loading' && tl !== 'error' && <Banner>Loading your CRM data…</Banner>}
+      {tl === 'error' && phase !== 'error' && <Banner tone="bad">Could not load the timeline: {window.__CRM_BOOT?.timeline?.error} <button type="button" className="btn sm" onClick={() => window.__CRM_BOOT?.timeline?.retry()}>Retry</button></Banner>}
       {phase === 'importing' && <Banner>Setting up your workspace: importing the CRM data into the database…</Banner>}
       {phase === 'waiting' && <Banner tone="warn">This workspace has not been set up yet. Ask the owner to log in once, then reload this page.</Banner>}
       {phase === 'error' && <Banner tone="bad">Could not load or save the CRM data: {error}</Banner>}

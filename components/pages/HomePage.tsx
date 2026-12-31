@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import * as C from '@/lib/crm/calc';
 import { useRouter } from 'next/navigation';
-import { setMine, useCrm, useMine, type Deal, type Task } from '@/lib/crm/store';
+import { setMine, timelineState, useCrm, useMine, type Deal, type Task } from '@/lib/crm/store';
+import { TimelineNote } from '@/components/crm/TimelineNote';
 import { useSession } from '@/components/auth/SessionProvider';
 import { canMoney } from '@/lib/crm/access';
 import { Av, Loading, PageHead, ScopeSeg, StBadge, dealHref } from '@/components/crm/ui';
@@ -87,7 +88,8 @@ export function HomePage() {
         <ul>
           {items.length ? items.map(([href, c, t]) => (
             <li key={t}><Link href={href}><span className={'dot ' + c} /><span>{t}</span></Link></li>
-          )) : <li className="mute">Nothing urgent. Nice.</li>}
+          )) : timelineState() === 'ready' ? <li className="mute">Nothing urgent. Nice.</li> : null}
+          {timelineState() === 'ready' ? null : <li><TimelineNote /></li>}
         </ul>
       </div>
       <div className="grid g4" style={{ marginBottom: 14 }}>
