@@ -14,7 +14,8 @@ const DONE_KEY = (id: string) => 'ai-read-done:' + id;
 export function startAiRead(id: string, keep = false) {
   if (ST[id]?.state === 'running') return;
   ST[id] = { state: 'running', at: Date.now() }; emit();
-  fetch('/api/deals/read-docs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deal: id, keep }) })
+  Promise.resolve(window.__CRM_BOOT?.saved?.(id) ?? id).then((deal) =>   // a new deal: its final number
+    fetch('/api/deals/read-docs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deal, keep }) }))
     .then(async (r) => {
       const j = await r.json().catch(() => ({}));
       const x = j.result || {};

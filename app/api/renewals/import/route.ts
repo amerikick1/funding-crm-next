@@ -2,6 +2,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { normBiz } from '@/lib/google/fundingBook';
 import { bookAfter } from '@/lib/google/fundingBookAfter';
+import { addDeal } from '@/lib/crm/numbers';
 
 // Owners only. Adds past fundings (from the SUBMISSION PAGE 2026 sheet, read by hand) so their renewals show in the CRM.
 // For each item: finds the deal by business name, or creates one (stage Funded, source "Submission sheet 2026");
@@ -37,16 +38,17 @@ export async function POST(req: Request) {
         if (hits.length > 1) throw new Error(`${hits.length} deals with this name: ${hits.map((d: any) => d.code).join(', ')} (skipped)`);
         let deal = hits[0], created = false;
         if (!deal) {
-          const code = 'D-' + (++max);
+          let code = 'D-' + (max + 1);
           r.action = 'new deal ' + code;
           if (!dry) {
             const c = it.contact || {};
-            const { data: nd, error } = await sb.from('deals').insert({ workspace_id: ws, code, business: it.business, product: 'MCA', amount: it.amount, stage: 'FND',
+            const nd = await addDeal(sb, ws, { business: it.business, product: 'MCA', amount: it.amount, stage: 'FND',
               source: 'Submission sheet 2026', contact_name: c.name || null, contact_email: c.email || null, contact_phone: c.phone || null,
-              created_at: new Date(`${it.date}T12:00:00-05:00`).toISOString(), extra: { stageLock: true, importedFrom: 'SUBMISSION PAGE 2026 (ALL FUNDED DEALS 2026)' } }).select('id, code, business, stage, extra').single();
-            if (error) throw new Error(error.message);
+              created_at: new Date(`${it.date}T12:00:00-05:00`).toISOString(), extra: { stageLock: true, importedFrom: 'SUBMISSION PAGE 2026 (ALL FUNDED DEALS 2026)' } }, 'id, code, business, stage, extra', max);
+            code = nd.code; r.action = 'new deal ' + code;   // the next free number, if that one was just taken
             deal = nd; deals.push(nd); created = true;
           } else deal = { code, stage: 'FND' };
+          max = +code.slice(2);
         } else r.action = 'existing deal ' + deal.code;
         r.deal = deal.code;
         if (dry) { out.push({ ...r, ok: true, dry: true }); continue; }
