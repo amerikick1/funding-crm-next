@@ -4,6 +4,10 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2026-12-31', title: 'Audit history is never deleted by saving', what: [
+    'Saving the CRM no longer deletes old audit entries. All of them stay in the database.',
+    'The CRM opens with the newest 800 audit entries, so it does not get slower as the history grows. The audit page shows and searches those.',
+  ], before: 'When a Global Admin saved, audit entries older than the newest 800 were deleted from the database.', commits: [] },
   { date: '2026-12-31', title: 'The CRM opens before the timeline arrives', what: [
     'The CRM opens without waiting for deal timelines. They load in the background and appear by themselves.',
     'Until then you see "Loading timeline…". No deal counts as stalled, the Stalled deal nudge does not run and a backup cannot be downloaded.',

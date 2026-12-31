@@ -55,6 +55,15 @@ async function all(sb: Sb, table: string, ws: string, cols = '*') {
   }
 }
 
+// The history grows forever, so the CRM opens with its newest entries only (the engine keeps the same number in memory).
+export const AUDIT_LOADED = 800;
+async function newestAudit(sb: Sb, ws: string) {
+  const { data, error } = await sb.from('audit_log').select('*').eq('workspace_id', ws)
+    .order('occurred_at', { ascending: false }).order('id', { ascending: false }).limit(AUDIT_LOADED);
+  if (error) throw new Error('audit_log: ' + error.message);
+  return data as Obj[];
+}
+
 // The two biggest tables (activities, documents) are read in four parts, split by id. Each part continues after the last
 // id it got, so the database never walks past rows it already sent, and a row saved meanwhile cannot push another one out.
 const CUTS = [null, '40000000-0000-0000-0000-000000000000', '80000000-0000-0000-0000-000000000000', 'c0000000-0000-0000-0000-000000000000', null];
@@ -162,7 +171,7 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
     () => all(sb, 'campaigns', ws),
     () => all(sb, 'ads', ws),
     () => all(sb, 'automation_runs', ws).catch(() => []),
-    () => all(sb, 'audit_log', ws).catch(() => []),
+    () => newestAudit(sb, ws).catch(() => []),
     () => all(sb, 'do_not_call', ws),
     ...timelineReads(ctx)]);   // last: opening does not wait for these
   const timeline = wholeTimeline(reads.slice(-4));
@@ -362,7 +371,8 @@ const SPECS: Spec[] = [
   { table: 'automation_runs', conflict: 'workspace_id,code', key: 'code', ownerOnly: true,
     rows: (S, _m, c) => (S.runs || []).map((r: Obj, pos: number) => ({ workspace_id: c.ws, code: r.id, workflow_key: str(r.wf), target: str(r.target), status: str(r.status) || 'Success', detail: str(r.detail), context: r.ctx || {}, ran_at: iso(r.t) ?? undefined, extra: rest(r, ['id', 'wf', 'target', 'status', 'detail', 'ctx', 't']) })) },
   // agents may add history lines but not read them, and an upsert needs read access: they use a plain insert
-  { table: 'audit_log', conflict: 'workspace_id,code', key: 'code', insertOnly: true, plainForAgent: true,
+  // keepRemoved: only the newest entries are in memory, so one that is missing there must stay in the database
+  { table: 'audit_log', conflict: 'workspace_id,code', key: 'code', insertOnly: true, plainForAgent: true, keepRemoved: true,
     rows: (S, m, c) => { const list = S.audit || []; const cs = codes(list, (a: Obj) => `${a.t}|${a.by}|${a.text}`, 'a');
       return list.map((a: Obj, pos: number) => ({ workspace_id: c.ws, code: cs[pos], actor_id: m.member.get(a.by) ?? (c.role === 'owner' ? null : c.myMemberId), action: str(a.text), occurred_at: iso(a.t) ?? undefined, extra: rest(a, ['t', 'text']) })); } },
   { table: 'lender_guideline_changes', conflict: 'workspace_id,code', key: 'code', ownerOnly: true, insertOnly: true,
