@@ -4,20 +4,20 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useCrm } from '@/lib/crm/store';
 import { useSession } from '@/components/auth/SessionProvider';
-import { canMoney, canPermissions, canSettings, roleName } from '@/lib/crm/access';
+import { canMoney, canSettings, roleName } from '@/lib/crm/access';
 import { SignOutButton } from '@/components/auth/SignOutButton';
 
 // Phone menu: the original MOB list (same order and short labels), active item scrolled into the middle.
 const MOB: [string, string][] = [
-  ['home', 'Home'], ['intake', 'Intake'], ['leads', 'Leads'], ['deals', 'Deals'], ['fit', 'Lender fit'], ['lenders', 'Lenders'],
-  ['documents', 'Documents'], ['submissions', 'Submissions'], ['offers', 'Offers'], ['rules', 'Rules'], ['tasks', 'Tasks'],
-  ['contacts', 'Contacts'], ['calendar', 'Calendar'], ['dialer', 'Dialer'], ['marketing', 'Marketing'], ['social-media', 'Social media'], ['commissions', 'Commissions'],
-  ['reports', 'Reports'], ['workflows', 'Automations'], ['runs', 'Run log'], ['dlq', 'Dead letters'], ['setup', 'Setup guide'], ['settings', 'Settings'], ['permissions', 'Permissions'],
+  ['home', 'Home'], ['leads', 'Leads'], ['deals', 'Deals'], ['fit', 'Lender fit'], ['lenders', 'Lenders'],
+  ['submissions', 'Submissions'], ['offers', 'Offers'], ['rules', 'Rules'], ['tasks', 'Tasks'],
+  ['marketing', 'Marketing'], ['social-media', 'Social media'], ['commissions', 'Commissions'],
+  ['reports', 'Reports'], ['workflows', 'Automations'], ['runs', 'Run log'], ['dlq', 'Dead letters'], ['settings', 'Settings'],
 ];
 
 export function MobileNav() {
   const ses = useSession();
-  const items = MOB.filter(([k]) => (k === 'commissions' ? canMoney(ses) : k === 'settings' || k === 'setup' ? canSettings(ses) : k === 'permissions' ? canPermissions(ses) : true));
+  const items = MOB.filter(([k]) => (k === 'commissions' ? canMoney(ses) : k === 'settings' ? canSettings(ses) : true));
   const pathname = usePathname();
   const cur = pathname === '/' ? 'home' : pathname.split('/')[1];
   const ref = useRef<HTMLElement>(null);

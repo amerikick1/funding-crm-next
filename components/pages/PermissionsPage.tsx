@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { PageHead } from '@/components/crm/ui';
 import { useSession } from '@/components/auth/SessionProvider';
 import { canPermissions, roleName, ROLES } from '@/lib/crm/access';
@@ -9,7 +9,7 @@ type Line = { id: number; at: string; kind: string; deal_code: string | null; de
 const KINDS: [string, string][] = [['', 'Everything'], ['role', 'Roles'], ['stage', 'Stages'], ['owner', 'Owners'], ['note', 'Notes'], ['submission', 'Submissions']];
 
 // Who has which role (info@ and christine@ only; the server and the database check it too), and who did what.
-export function PermissionsPage() {
+export function PermissionsPage({ tabs }: { tabs?: ReactNode }) {
   const ses = useSession(), ok = canPermissions(ses);
   const [d, setD] = useState<{ me: string; people: Person[]; log: Line[] } | null>(null);
   const [err, setErr] = useState(''), [note, setNote] = useState(''), [busy, setBusy] = useState(''), [kind, setKind] = useState('');
@@ -35,11 +35,11 @@ export function PermissionsPage() {
     setBusy('');
   };
 
-  if (!ok) return <main className="view"><PageHead crumb="Workspace" title="Permissions" sub="Only info@ and christine@ can open this page." /></main>;
+  if (!ok) return <main className="view"><PageHead crumb="Workspace" title="Permissions" sub="Only info@ and christine@ can open this page." extra={tabs} /></main>;
   const log = (d?.log || []).filter((l) => !kind || l.kind === kind);
   return (
     <main className="view">
-      <PageHead crumb="Workspace" title="Permissions" sub="Who can see and do what. Only info@ and christine@ see this page." />
+      <PageHead crumb="Workspace" title="Permissions" sub="Who can see and do what. Only info@ and christine@ see this page." extra={tabs} />
       {err ? <div className="alert warn"><div>{err}</div></div> : null}
       {note ? <div className="alert ok"><div>{note}</div></div> : null}
       <div className="tw" style={{ marginBottom: 14 }}>
