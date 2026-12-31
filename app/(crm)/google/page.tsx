@@ -1,7 +1,8 @@
-import { Suspense } from 'react';
-import { GooglePage } from '@/components/pages/GooglePage';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Google Sheets & Gmail · Allstate Fund Pros CRM' };
-export default function Page() {
-  return <Suspense><GooglePage /></Suspense>;
+// Google Sheets & Gmail is now a tab in Settings. Google sign-in still returns here, so pass its message on.
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const p = await searchParams, q = new URLSearchParams({ tab: 'google' });
+  for (const k of ['connected', 'error']) if (typeof p[k] === 'string') q.set(k, p[k]);
+  redirect('/settings?' + q);
 }

@@ -1,6 +1,6 @@
-import { PermissionsPage } from '@/components/pages/PermissionsPage';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Permissions · Allstate Fund Pros CRM' };
+// Permissions is now a tab in Settings; old links still work.
 export default function Page() {
-  return <PermissionsPage />;
+  redirect('/settings?tab=permissions');
 }

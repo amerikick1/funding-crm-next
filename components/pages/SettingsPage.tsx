@@ -1,12 +1,18 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useCrm } from '@/lib/crm/store';
 import { Av, Loading, Options, PageHead, StageBadge } from '@/components/crm/ui';
 import * as C from '@/lib/crm/calc';
 import { useSession } from '@/components/auth/SessionProvider';
-import { canSettings, isGlobal } from '@/lib/crm/access';
+import { canPermissions, canSettings, isGlobal } from '@/lib/crm/access';
 import { SlackCard } from '@/components/crm/SlackCard';
+import { PermissionsPage } from './PermissionsPage';
+import { GooglePage } from './GooglePage';
+
+// Only these two can see "Google Sheets & Gmail" (connect Google).
+const GOOGLE_EMAILS = ['info@allstatefundpros.com', 'christine@allstatefundpros.com'];
 
 // Settings (original settings(), settingsMain(), productsTab(), importTab(), modelTab(), trustTab()).
 // The open tab and the audit search belong to the original code (so "Settings → Integrations" links still land on
@@ -179,16 +185,26 @@ function Continuity({ crm }: { crm: any }) {
 export function SettingsPage() {
   const ses = useSession();
   const crm = useCrm();
+  const router = useRouter();
+  const urlTab = useSearchParams().get('tab');
   if (!crm) return <Loading />;
+  // Permissions and Google are opened by the address (?tab=...); the other tabs belong to the original code.
+  const own = urlTab === 'permissions' || urlTab === 'google' ? urlTab : null;
+  // These two check access themselves, exactly as they did as separate pages.
+  if (own && !canSettings(ses)) return own === 'permissions' ? <PermissionsPage /> : <GooglePage />;
   if (!canSettings(ses)) return <main className="view"><PageHead crumb="Work" title="Settings" sub="Your role cannot open settings." /></main>;
   const S = crm.S as any, tab = crm.ui.getSetTab();
   const tabs = (
     <div className="tabs">
       {([['workspace', 'Workspace'], ['integrations', 'Integrations'], ['webhooks', 'Webhooks', S.webhooks.length], ['audit', 'Audit log'], ['products', 'Products'], ['import', 'Import & export'], ['model', 'Data model'], ['trust', 'Continuity & control']] as [string, string, number?][]).map(([k, l, c]) => (
-        <button key={k} className={tab === k ? 'on' : ''} data-act="set-tab" data-v={k}>{l}{c !== undefined ? <span className="c">{c}</span> : null}</button>
+        <button key={k} className={!own && tab === k ? 'on' : ''} data-act="set-tab" data-v={k} onClick={own ? () => router.push('/settings') : undefined}>{l}{c !== undefined ? <span className="c">{c}</span> : null}</button>
       ))}
+      {canPermissions(ses) ? <button className={own === 'permissions' ? 'on' : ''} onClick={() => router.push('/settings?tab=permissions')}>Permissions</button> : null}
+      {GOOGLE_EMAILS.includes(String(ses?.email || '').toLowerCase()) ? <button className={own === 'google' ? 'on' : ''} onClick={() => router.push('/settings?tab=google')}>Google Sheets &amp; Gmail</button> : null}
     </div>
   );
+  if (own === 'permissions') return <PermissionsPage tabs={tabs} />;
+  if (own === 'google') return <GooglePage tabs={tabs} />;
   let body: React.ReactNode;
   if (tab === 'products') body = <Products crm={crm} />;
   else if (tab === 'import') body = <ImportExport crm={crm} />;

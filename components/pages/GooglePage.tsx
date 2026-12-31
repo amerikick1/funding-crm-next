@@ -1,6 +1,6 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useSession } from '@/components/auth/SessionProvider';
 import { PageHead } from '@/components/crm/ui';
@@ -18,7 +18,7 @@ async function api(path: string, body?: unknown) {
 }
 const when = (s?: string | null) => (s ? new Date(s).toLocaleString() : 'never');
 
-export function GooglePage() {
+export function GooglePage({ tabs }: { tabs?: ReactNode }) {
   const session = useSession();
   const params = useSearchParams();
   const [st, setSt] = useState<any>(null);
@@ -33,7 +33,7 @@ export function GooglePage() {
 
   const load = useCallback(() => api('/api/google/status').then(setSt).catch((e) => setErr(e.message)), []);
   useEffect(() => { if (session?.role === 'owner' && ['info@allstatefundpros.com', 'christine@allstatefundpros.com'].includes(String(session?.email || '').toLowerCase())) load(); }, [load, session?.role, session?.email]);
-  useEffect(() => { if (params.get('error') || params.get('connected')) history.replaceState(null, '', '/google'); }, [params]);
+  useEffect(() => { if (params.get('error') || params.get('connected')) history.replaceState(null, '', '/settings?tab=google'); }, [params]);
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setErr(''); setNote('');
@@ -44,7 +44,7 @@ export function GooglePage() {
   if (!allowed) {
     return (
       <main className="view">
-        <PageHead crumb="Workspace" title="Google Sheets & Gmail" sub="Read your sheets and email into the CRM." />
+        <PageHead crumb="Workspace" title="Google Sheets & Gmail" sub="Read your sheets and email into the CRM." extra={tabs} />
         <div className="alert warn"><span>Only info@allstatefundpros.com and christine@allstatefundpros.com can connect Google and run imports.</span></div>
       </main>
     );
@@ -95,7 +95,7 @@ export function GooglePage() {
   return (
     <main className="view">
       <PageHead crumb="Workspace" title="Google Sheets & Gmail"
-        sub="Read your sheets and email into the CRM. Read only: nothing in Google is ever changed, sent or deleted." />
+        sub="Read your sheets and email into the CRM. Read only: nothing in Google is ever changed, sent or deleted." extra={tabs} />
 
       {err ? <div className="alert warn" role="alert"><span>{err}</span><button className="btn sm" onClick={() => setErr('')}>Dismiss</button></div> : null}
       {note ? <div className="alert good" role="status"><span>{note}</span>{changed ? <button className="btn sm pri" onClick={() => location.reload()}>Refresh CRM</button> : null}</div> : null}

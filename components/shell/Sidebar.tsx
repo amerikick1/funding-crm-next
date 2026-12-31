@@ -4,14 +4,12 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useCrm, type Crm } from '@/lib/crm/store';
 import { IC } from '@/lib/crm/icons';
 import { useSession } from '@/components/auth/SessionProvider';
-import { canMoney, canPermissions, canSettings } from '@/lib/crm/access';
+import { canMoney, canSettings } from '@/lib/crm/access';
 
 // Left sidebar, rebuilt in React from the original navHTML(): same groups, order, icons,
 // live badge counts, product Spaces and the day/night switch.
 // Temporarily switched off until checked (user, 12/19): shown greyed out, hover says "not verified".
 const OFF = new Set(['intake', 'documents', 'runs', 'dlq']); // Leads switched back on 12/30 (Alex): website survey leads land there
-// Only these two can see "Google Sheets & Gmail" (connect Google).
-const GOOGLE_EMAILS = ['info@allstatefundpros.com', 'christine@allstatefundpros.com'];
 const SPACE_COLORS = ['#7dd3d8', '#f9a08b', '#a78bca', '#e6a3a8', '#9cc58a', '#e8c46b', '#9db4e8', '#d6b48a'];
 
 type Badge = { v: number; hot?: boolean } | null;
@@ -77,26 +75,20 @@ export function Sidebar() {
         {crm && (
           <>
             {it('home', 'Home', 'home')}
-            {it('intake', 'Intake', 'intake', b.intake)}
             {it('jotform', 'Jotform submissions', 'intake')}
             <div className="grp">Pipeline</div>
             {it('leads', 'Leads', 'leads', b.leads)}
-            {it('fbleads', 'FB Leads', 'leads', b.fbleads)}
             {it('deals', 'Deals', 'deals')}
             <div className="grp">Lending</div>
             {it('fit', 'Lender fit', 'fit')}
             {it('lenders', 'Lender network', 'lenders')}
-            {it('documents', 'Documents', 'documents', b.documents)}
             {it('submissions', 'Submissions', 'submissions')}
             {it('offers', 'Offers & funding', 'offers')}
             {it('rules', 'Eligibility rules', 'rules')}
             <div className="grp">Work</div>
             {it('tasks', 'Tasks', 'tasks', b.tasks)}
-            {it('dialer', 'Dialer', 'dialer', b.dialer)}
             {it('marketing', 'Marketing', 'marketing')}
             {it('social-media', 'Social media', 'marketing')}
-            {it('contacts', 'Contacts', 'leads')}
-            {it('calendar', 'Calendar', 'tasks')}
             {canMoney(session) ? it('commissions', 'Commissions', 'commissions') : null}
             {it('reports', 'Reports', 'reports')}
             <div className="grp">Automations</div>
@@ -125,10 +117,7 @@ export function Sidebar() {
               );
             })}
             <div className="grp">Workspace</div>
-            {canSettings(session) ? it('setup', 'Setup guide', 'rules') : null}
             {canSettings(session) ? it('settings', 'Settings', 'settings') : null}
-            {canPermissions(session) ? it('permissions', 'Permissions', 'settings') : null}
-            {GOOGLE_EMAILS.includes(String(session?.email || '').toLowerCase()) ? it('google', 'Google Sheets & Gmail', 'intake') : null}
             <div className="row" style={{ padding: '12px 10px', gap: 6 }}>
               <button className={'btn sm' + (theme === 'dark' ? ' pri' : '')} data-act="theme" data-v="dark" title="Night view" aria-label="Night view">☾ Night</button>
               <button className={'btn sm' + (theme === 'light' ? ' pri' : '')} data-act="theme" data-v="light" title="Day view" aria-label="Day view">☀ Day</button>
