@@ -4,6 +4,13 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2027-01-01', title: 'The CRM opens faster', what: [
+    'Opening reads only the documents that are ticked or have a file. Empty ones still show as "Not received", and every count and filter stays the same.',
+    'Deals and lender submissions are read in four parts at the same time, and 8 reads run at once instead of 4.',
+    'The timeline loads right after the CRM has opened.',
+    '"+ Add Statement" always adds statement 5 or higher. Statements 1 to 4 have their own line.',
+    '"Claude read files" and Intake also tick a document on deals that never had a checklist saved, for example from Jotform.',
+  ], before: 'Opening read every document row, also about 15,000 empty ones, and read deals and submissions one page after the other.', commits: [] },
   { date: '2027-01-01', title: 'Edit and the deal page show the newest data', what: [
     'Edit on a deal or a lead gets the newest data first, then opens the form. The button shows "Checking…" meanwhile, never longer than 2 seconds.',
     'A deal page updates itself when you open it and when you come back to its tab. No reload is needed.',

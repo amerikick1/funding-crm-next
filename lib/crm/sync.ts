@@ -19,11 +19,19 @@ type Sb = SupabaseClient<any, any, any>;
 type Obj = Record<string, any>;
 export type SyncStatus = { state: 'idle' | 'saving' | 'saved' | 'error'; message?: string; at?: number };
 
-// How many tables are read at the same time while the CRM opens (26 at once spiked the free database's memory).
-export const READS_AT_ONCE = 4;
+// How many reads run at the same time: while the CRM opens, and for the timeline after that (26 at once spiked the free database's memory).
+export const OPENING_READS = 8, READS_AT_ONCE = 4;
 
 const DOC_KEYS = ['app', 'bs1', 'bs2', 'bs3', 'dl', 'vc', 'eq', 'tax', 'pl', 'ds', 'ar', 'stips'];
 const isBsKey = (k: string) => /^bs[0-9]+$/.test(k);
+
+// Nearly all document rows are empty: not received, no file. On every page such a row looks the same as no row at all, so it
+// is not loaded, and what is not loaded is never saved or deleted. Only an empty statement that is not on the product's own
+// document list matters, because the deal shows an extra line for it: statement 5 and up, or 1 to 4 if the list leaves it out.
+const STATEMENTS = ['bs1', 'bs2', 'bs3', 'bs4'], LISTED_DOCS = ['app', ...STATEMENTS, 'dl', 'vc', 'stips', 'eq', 'tax', 'pl', 'ds', 'ar'];
+export const DOCS_TO_LOAD = `received.is.true,file_name.not.is.null,storage_path.not.is.null,extracted.not.is.null,doc_key.not.in.(${LISTED_DOCS})`;
+const leftOut = (pdocs: Obj | undefined, product: string) => (pdocs?.[product] ? STATEMENTS.filter((k) => !pdocs[product].includes(k)) : []);
+const emptyDoc = (r: Obj) => !r.received && [r.file_name, r.storage_path, r.extracted].every((x) => x === null || x === undefined);
 const KNOWN_TOP = ['v', 'settings', 'team', 'stages', 'lenders', 'deals', 'leads', 'tasks', 'intake', 'convos', 'calls',
   'voicemails', 'campaigns', 'ads', 'workflows', 'runs', 'rules', 'integrations', 'webhooks', 'audit', 'contacts', 'glog',
   'dnc', 'dialSet', 'numbers', 'setupFlags', 'notifRead', 'extraProducts', 'prodSet', 'imported', 'pdocs'];
@@ -65,13 +73,13 @@ async function newestAudit(sb: Sb, ws: string) {
   return data as Obj[];
 }
 
-// The two biggest tables (activities, documents) are read in four parts, split by id. Each part continues after the last
+// The biggest tables (activities, documents, submissions, deals) are read in four parts, split by id. Each part continues after the last
 // id it got, so the database never walks past rows it already sent, and a row saved meanwhile cannot push another one out.
 const CUTS = [null, '40000000-0000-0000-0000-000000000000', '80000000-0000-0000-0000-000000000000', 'c0000000-0000-0000-0000-000000000000', null];
-const quarters = (sb: Sb, table: string, ws: string) => [0, 1, 2, 3].map((n) => async () => {
+const quarters = (sb: Sb, table: string, ws: string, only = (q: any) => q) => [0, 1, 2, 3].map((n) => async () => {
   const from = CUTS[n], to = CUTS[n + 1], out: Obj[] = [];
   for (let last = ''; ;) {
-    let q = sb.from(table).select('*').eq('workspace_id', ws);
+    let q = only(sb.from(table).select('*').eq('workspace_id', ws));
     if (last) q = q.gt('id', last); else if (from) q = q.gte('id', from);
     if (to) q = q.lt('id', to);
     const { data, error } = await q.order('id').limit(1000);
@@ -83,24 +91,23 @@ const quarters = (sb: Sb, table: string, ws: string) => [0, 1, 2, 3].map((n) => 
 });
 const joined = (parts: Obj[][]) => parts.flat().sort((a, b) => ms(a.created_at) - ms(b.created_at));
 
-// Starts the reads in the given order, at most READS_AT_ONCE at a time; one promise per read, so nobody has to wait for all of them
-function queue<T>(jobs: (() => Promise<T>)[]): Promise<T>[] {
+// Starts the reads in the given order, at most `atOnce` at a time; one promise per read
+function queue<T>(jobs: (() => Promise<T>)[], atOnce: number): Promise<T>[] {
   const waiting: (() => Promise<void>)[] = [];
   const out = jobs.map((job) => new Promise<T>((ok, no) => { waiting.push(() => job().then(ok, no)); }));
   const lane = async () => { for (let next = waiting.shift(); next; next = waiting.shift()) await next(); };
-  for (let i = 0; i < READS_AT_ONCE; i++) lane();
+  for (let i = 0; i < atOnce; i++) lane();
   return out;
 }
 
 // ---------- deal timelines (read last, after the CRM can already open) ----------
-const timelineReads = (ctx: SyncCtx) => quarters(ctx.sb, canMoney(ctx) ? 'activities' : 'activities_team', ctx.ws);
 // answers only when every part has finished, so a retry never adds reads on top of ones still running
 async function wholeTimeline(parts: Promise<Obj[]>[]): Promise<Obj[]> {
   const done = await Promise.allSettled(parts);
   for (const p of done) if (p.status === 'rejected') throw p.reason;
   return joined(done.map((p) => (p as PromiseFulfilledResult<Obj[]>).value));
 }
-export const readTimeline = (ctx: SyncCtx) => wholeTimeline(queue(timelineReads(ctx)));
+export const readTimeline = (ctx: SyncCtx) => wholeTimeline(queue(quarters(ctx.sb, canMoney(ctx) ? 'activities' : 'activities_team', ctx.ws), READS_AT_ONCE));
 
 /** Adds the timeline rows to the deals. An entry made on this page meanwhile may already be among the rows (same database id
  *  or same code): it stays the same object and is not added again. Safe to run twice. */
@@ -211,11 +218,12 @@ function records(maps: Maps) {
 export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: boolean; maps: Maps; timeline: Promise<Obj[]> }> {
   const { sb, ws } = ctx, money = canMoney(ctx);
   const maps = newMaps();
-  const { data: w, error: we } = await sb.from('workspaces').select('*').eq('id', ws).single();
-  if (we) throw new Error('workspace: ' + we.message);
-
-  const reads = queue([
-    ...quarters(sb, 'documents', ws),   // the biggest table first
+  // the slowest reads first; if one fails, opening stops
+  const parts = await Promise.all(queue([
+    async () => { const { data, error } = await sb.from('workspaces').select('*').eq('id', ws).single(); if (error) throw new Error('workspace: ' + error.message); return [data as Obj]; },
+    ...quarters(sb, 'deals', ws),
+    ...quarters(sb, 'submissions', ws),
+    ...quarters(sb, 'documents', ws, (q) => q.or(DOCS_TO_LOAD)),
     () => all(sb, 'members', ws),
     () => all(sb, 'pipeline_stages', ws),
     () => all(sb, 'workflows', ws),
@@ -226,8 +234,6 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
     () => all(sb, 'lenders', ws),
     () => all(sb, 'lender_guideline_changes', ws),
     () => all(sb, 'leads', ws),
-    () => all(sb, 'deals', ws),
-    () => all(sb, 'submissions', ws),
     () => all(sb, 'offers', ws),
     () => all(sb, money ? 'fundings' : 'fundings_team', ws),   // without commission and PSF unless the role may see them
     () => all(sb, 'tasks', ws),
@@ -239,13 +245,20 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
     () => all(sb, 'ads', ws),
     () => all(sb, 'automation_runs', ws).catch(() => []),
     () => newestAudit(sb, ws).catch(() => []),
-    () => all(sb, 'do_not_call', ws),
-    ...timelineReads(ctx)]);   // last: opening does not wait for these
-  const timeline = wholeTimeline(reads.slice(-4));
+    () => all(sb, 'do_not_call', ws)], OPENING_READS));
+  const w = parts[0][0], deals = joined(parts.slice(1, 5)), subs = joined(parts.slice(5, 9)), documents = joined(parts.slice(9, 13));
+  const [members, stages, workflows, rules, integrations, webhooks, numbers, lenders, glog, leads, offers, fundings,
+    tasks, contacts, intake, calls, convos, campaigns, ads, runs, audit, dnc] = parts.slice(13);
+
+  // products whose own document list leaves out statement 1, 2, 3 or 4: their deals also need the empty rows of those
+  const extraLines = new Map(deals.map((d) => [d.id, leftOut(w.legacy_state?.pdocs, d.product)])), extraKeys = [...new Set([...extraLines.values()].flat())];
+  if (extraKeys.length) {
+    const have = new Set(documents.map((r) => r.id)), more = joined(await Promise.all(queue(quarters(sb, 'documents', ws, (q) => q.in('doc_key', extraKeys)), OPENING_READS)));
+    documents.push(...more.filter((r) => !have.has(r.id) && extraLines.get(r.deal_id)?.includes(r.doc_key)));
+  }
+
+  const timeline = readTimeline(ctx);   // starts now: opening does not wait for it
   timeline.catch(() => { /* reported by whoever waits for it */ });
-  const parts = await Promise.all(reads.slice(0, -4)), documents = joined(parts.slice(0, 4));
-  const [members, stages, workflows, rules, integrations, webhooks, numbers, lenders, glog, leads, deals, subs, offers, fundings,
-    tasks, contacts, intake, calls, convos, campaigns, ads, runs, audit, dnc] = parts.slice(4);
 
   for (const m of members) { const key = m.legacy_key || m.id; maps.member.set(key, m.id); maps.memberKey.set(m.id, key); if (m.user_id) maps.withAccount.add(key); }
   for (const l of lenders) { maps.lender.set(l.code, l.id); maps.lenderCode.set(l.id, l.code); }
@@ -480,7 +493,7 @@ const empty = (v: any) => v === null || v === undefined || v === '' || v === 0 |
 const keysOf = (...o: Obj[]) => [...new Set(o.flatMap((x) => Object.keys(x || {})))];
 /** `base` is what this page loaded or saved last. Without it (the record was added by someone else meanwhile) only what is filled in here counts. */
 function changedFields(spec: Spec, base: Obj | null, cur: Obj): string[] {
-  const fixed = [...spec.conflict.split(','), 'code', 'extra', ...(base ? [] : ['created_at'])], differs = (a: any, b: any) => (base ? !same(a, b) : !empty(b));
+  const fixed = [...spec.conflict.split(','), 'workspace_id', 'code', 'extra', ...(base ? [] : ['created_at'])], differs = (a: any, b: any) => (base ? !same(a, b) : !empty(b));
   const out = new Set([...Object.keys(cur).filter((k) => !fixed.includes(k) && differs(base?.[k], cur[k])),
     ...keysOf(base?.extra, cur.extra).filter((k) => k !== 'pos' && differs(base?.extra?.[k], cur.extra?.[k])).map((k) => 'extra.' + k)]);
   const has = (k: string) => (k.startsWith('extra.') ? [base?.extra, cur.extra].some((x) => x && k.slice(6) in x) : k in cur);
@@ -873,10 +886,10 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
     if (!id) return null;
     let late = false, end: ReturnType<typeof setTimeout>;
     const over = new Promise<Newest>((ok) => { end = setTimeout(() => { late = true; ok({ state: 'failed' }); }, wait); });
-    return Promise.race([getNewest(table, rec, id, () => late).catch((): Newest => ({ state: 'failed' })), over]).finally(() => clearTimeout(end));
+    return Promise.race([getNewest(table, rec, id, () => late, S.pdocs).catch((): Newest => ({ state: 'failed' })), over]).finally(() => clearTimeout(end));
   }
 
-  async function getNewest(table: 'deals' | 'leads', rec: Obj, id: string, late: () => boolean): Promise<Newest> {
+  async function getNewest(table: 'deals' | 'leads', rec: Obj, id: string, late: () => boolean, pdocs?: Obj): Promise<Newest> {
     const read = async (t: string, col: string) => { const { data, error } = await ask(ctx.sb.from(t).select('*').eq('workspace_id', ctx.ws).eq(col, id)); if (error) throw new Error(error.message); return data; };
     const here = () => JSON.stringify({ ...rec, act: 0 });
     for (;;) {
@@ -895,7 +908,9 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
       if (running || runs !== at || here() !== before) continue;   // saved or changed here while the answer was on its way: it may be old already
       if ((latestAsk.get(id) || 0) > n) return { state: 'ok' };
       latestAsk.set(id, n);
-      return { state: 'ok', changed: takeIn(table, rec, id, table === 'deals' ? { deals: main, submissions, offers, documents, fundings } : { leads: main }) };
+      // the same rule as on opening; an empty row of a document that is on this page counts: a teammate may have emptied it
+      const docs = documents.filter((r) => !emptyDoc(r) || !LISTED_DOCS.includes(r.doc_key) || leftOut(pdocs, main[0].product).includes(r.doc_key) || [rec.docs, rec.files].some((x) => x && r.doc_key in x));
+      return { state: 'ok', changed: takeIn(table, rec, id, table === 'deals' ? { deals: main, submissions, offers, documents: docs, fundings } : { leads: main }) };
     }
   }
 

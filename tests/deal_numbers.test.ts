@@ -4,6 +4,7 @@
 // (one row per number, a rep neither sees nor changes other people's deals); the engine is the real crm-engine.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { orFilter } from './or_filter.ts';
 import { registerHooks } from 'node:module';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -66,7 +67,7 @@ function client(db: Db, who: string) {
       return { data: q.single ? out[0] : out, error: null };
     };
     const api: any = {
-      select: () => api, eq: add((a, b) => a === b), gt: add((a, b) => a > b), gte: add((a, b) => a >= b), lt: add((a, b) => a < b), in: add((a, b) => b.includes(a)),
+      select: () => api, or: (f: string) => { q.tests.push(orFilter(f)); return api; }, eq: add((a, b) => a === b), gt: add((a, b) => a > b), gte: add((a, b) => a >= b), lt: add((a, b) => a < b), in: add((a, b) => b.includes(a)),
       order: () => api, limit: (n: number) => { q.limit = n; return api; }, range: (a: number, b: number) => { q.start = a; q.limit = b - a + 1; return api; }, single: () => { q.single = true; return api; },
       upsert: (rows: Row[], o: Row) => { Object.assign(q, { op: 'upsert', rows, conflict: o.onConflict, ignore: o.ignoreDuplicates }); return api; },
       insert: (rows: Row | Row[]) => { Object.assign(q, { op: 'insert', rows: [rows].flat() }); return api; },
