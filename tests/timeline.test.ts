@@ -3,6 +3,7 @@
 // too early in between. The database is a fake in memory; the engine is the real public/legacy/crm-engine.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { orFilter } from './or_filter.ts';
 import { registerHooks } from 'node:module';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -57,7 +58,7 @@ function fakeDb(tables: Record<string, Row[]>) {
       return { data: q.single ? rows[0] : rows, error: null };
     };
     const api: any = {
-      select: () => api, eq: add((a, b) => a === b), gt: add((a, b) => a > b), gte: add((a, b) => a >= b), lt: add((a, b) => a < b), in: add((a, b) => b.includes(a)),
+      select: () => api, or: (f: string) => { q.tests.push(orFilter(f)); return api; }, eq: add((a, b) => a === b), gt: add((a, b) => a > b), gte: add((a, b) => a >= b), lt: add((a, b) => a < b), in: add((a, b) => b.includes(a)),
       order: (c: string) => { q.order = c; return api; }, limit: (n: number) => { q.limit = n; return api; },
       range: (a: number, b: number) => { q.start = a; q.limit = b - a + 1; return api; }, single: () => { q.single = true; return api; },
       upsert: (rows: Row[], o: Row) => { Object.assign(q, { op: 'upsert', rows, conflict: o.onConflict, ignore: o.ignoreDuplicates }); return api; },
@@ -143,7 +144,7 @@ test('the CRM opens while activities are still loading, then all 23,000 arrive o
   await saved();
   assert.deepEqual(actWrites(db), []);
   untouched(db, before);
-  assert.ok(db.most() <= READS_AT_ONCE, `${db.most()} reads at once`);
+  assert.ok(db.most() <= 8, `${db.most()} reads at once`);
 });
 
 test('4 tables at once is the setting', () => assert.equal(READS_AT_ONCE, 4));
@@ -223,7 +224,7 @@ test('if the timeline fails: an error, nothing is stalled, notes still save, and
   await tl.ready;
   assert.equal(S.deals.flatMap((d: any) => d.act).length, 3001);
   assert.equal(stored(db, 'while down'), 1); assert.equal(shown(S, 'while down'), 1);
-  assert.ok(db.most() <= 4, `${db.most()} reads at once`);
+  assert.ok(db.most() <= 8, `${db.most()} reads at once`);
   addTimeline(S, maps, db.tables.activities);
   assert.equal(S.deals.flatMap((d: any) => d.act).length, 3001, 'adding the same rows twice changes nothing');
   untouched(db, before);

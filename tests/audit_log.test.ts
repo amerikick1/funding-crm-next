@@ -3,6 +3,7 @@
 // saved once. The database is a fake in memory; the engine is the real public/legacy/crm-engine.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { orFilter } from './or_filter.ts';
 import { registerHooks } from 'node:module';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -53,7 +54,7 @@ function fakeDb(tables: Record<string, Row[]>, hidden: string[] = [], broken: st
       return { data: q.rows.map((r: Row) => t.find((x) => x.code === r.code) || r), error: null };
     };
     const api: any = {
-      select: () => api, eq: add((a, b) => a === b), gt: add((a, b) => a > b), gte: add((a, b) => a >= b), lt: add((a, b) => a < b), in: add((a, b) => b.includes(a)),
+      select: () => api, or: (f: string) => { q.tests.push(orFilter(f)); return api; }, eq: add((a, b) => a === b), gt: add((a, b) => a > b), gte: add((a, b) => a >= b), lt: add((a, b) => a < b), in: add((a, b) => b.includes(a)),
       order: (c: string, o?: Row) => { q.order.push([c, o?.ascending !== false]); return api; }, limit: (n: number) => { q.limit = n; return api; },
       range: (a: number, b: number) => { q.start = a; q.limit = b - a + 1; return api; }, single: () => { q.single = true; return api; },
       upsert: (rows: Row[], o: Row) => { Object.assign(q, { op: 'upsert', rows, conflict: o.onConflict, ignore: o.ignoreDuplicates }); return api; },

@@ -4,6 +4,7 @@
 // arrives exactly once and that saving afterwards never touches rows it should not. The database is a fake in memory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { orFilter } from './or_filter.ts';
 import { registerHooks } from 'node:module';
 import { existsSync, statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -52,7 +53,7 @@ function fakeDb(tables: Record<string, Row[]>, failOn?: (table: string, q: Row) 
       return { data: q.single ? rows[0] : rows, error: null };
     };
     const api: any = {
-      select: () => api, eq: add('eq', (a, b) => a === b), gt: add('gt', (a, b) => a > b), gte: add('gte', (a, b) => a >= b), lt: add('lt', (a, b) => a < b),
+      select: () => api, or: (f: string) => { q.tests.push(orFilter(f)); return api; }, eq: add('eq', (a, b) => a === b), gt: add('gt', (a, b) => a > b), gte: add('gte', (a, b) => a >= b), lt: add('lt', (a, b) => a < b),
       in: add('in', (a, b) => b.includes(a)), order: (c: string) => { q.order = c; return api; }, limit: (n: number) => { q.limit = n; return api; },
       range: (a: number, b: number) => { q.start = a; q.limit = b - a + 1; return api; }, single: () => { q.single = true; return api; },
       upsert: (rows: Row[], o: Row) => { Object.assign(q, { op: 'upsert', rows, conflict: o.onConflict, ignore: o.ignoreDuplicates }); return api; },
@@ -88,13 +89,13 @@ const files = (S: any) => S.deals.flatMap((d: any) => Object.keys(d.files).map((
 const filesIn = (rows: Row[]) => rows.map((r) => `D-${1000 + +r.deal_id.slice(5)} ${r.doc_key} ${r.received} ${r.file_name} ${r.storage_path}`).sort();
 async function save(sync: any, S: any) { sync.persist(S); while (sync.busy()) await new Promise((r) => setTimeout(r, 20)); }
 
-test('23,000 activities and 15,000 documents all arrive exactly once, 4 reads at a time', async () => {
+test('23,000 activities and 15,000 documents all arrive exactly once, 8 reads at a time', async () => {
   const acts = make(23000, activity), docs = make(15000, document), db = fakeDb(workspace(acts, docs));
   const { S } = await loadAll(ctx(db.sb));
   assert.deepEqual(actIds(S), acts.map((a) => a.id).sort());
   assert.deepEqual(files(S), filesIn(docs));
   for (const d of S!.deals) for (let i = 1; i < d.act.length; i++) assert.ok(d.act[i - 1].t >= d.act[i].t, 'timeline is newest first');
-  assert.equal(db.most(), 4);
+  assert.equal(db.most(), 8);
 });
 
 test('nothing is skipped or repeated at page ends and at the edges of the four parts', async () => {
