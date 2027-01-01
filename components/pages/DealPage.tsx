@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { UwCard, UwBadge } from '@/components/crm/UwCard';
 import { pager, usePager } from '@/components/crm/Pager';
 import { SentProof, SourceTag } from '@/components/crm/SourceTag';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AiReadBanner, AiFileLabel, AiProcessButton } from '@/components/crm/AiRead';
 import { timelineState, useCrm, type Crm } from '@/lib/crm/store';
@@ -171,6 +171,50 @@ const TabBtn = ({ k, cur, l, c }: { k: string; cur: string; l: string; c?: numbe
   <button className={cur === k ? 'on' : ''} data-act="tab" data-v={k}>{TAB_IC[k]}{l}{c !== undefined && c !== '' ? <span className="c">{c}</span> : null}</button>
 );
 
+// A list that follows the newest value. While someone has it open it is left alone, and catches up when they are done.
+function LiveSelect({ value, children, ...p }: { value: string; children: React.ReactNode } & Omit<React.ComponentProps<'select'>, 'value' | 'children'>) {
+  const el = useRef<HTMLSelectElement>(null), open = useRef(false), shown = useRef(value);
+  const follow = () => {
+    const s = el.current;
+    if (!s || open.current || shown.current === value) return;
+    shown.current = value;
+    if (s.value !== value) { s.value = value; if (s.selectedIndex < 0) s.selectedIndex = 0; }
+  };
+  useLayoutEffect(follow);
+  return <select ref={el} {...p} defaultValue={value} onPointerDown={() => { open.current = true; }} onKeyDown={() => { open.current = true; }} onChange={() => { open.current = false; }} onBlur={() => { open.current = false; follow(); }}>{children}</select>;
+}
+
+// The Underwriting form shows the newest numbers, but never changes while someone is in it or has typed something that is not
+// saved yet. `data-was` is what it showed when it was drawn: saving applies only the boxes that differ from it.
+const UW = ['revenue', 'adb', 'deposits', 'nsf', 'fico', 'tib', 'positions'];
+function UwForm({ d }: { d: any }) {
+  const now = JSON.stringify(d.fin), [shown, setShown] = useState(now), f = JSON.parse(shown);
+  const was: Record<string, string> = { ...Object.fromEntries(UW.map((k) => [k, String(f[k] ?? '')])), confirmed: f.confirmed ? '1' : '0' };
+  const form = useRef<HTMLFormElement>(null), sent = useRef(false);
+  const follow = (inside: boolean) => {
+    const el = form.current;
+    if (now !== shown && el && (sent.current || (!inside && [...new FormData(el)].every(([k, v]) => v === was[k])))) setShown(now);
+    sent.current = false;
+  };
+  useLayoutEffect(() => { follow(!!form.current?.contains(document.activeElement)); });
+  return (
+    <form id="uwform" key={shown} ref={form} className="fg" data-id={d.id} data-was={JSON.stringify(was)} onSubmitCapture={() => { sent.current = true; }} onBlur={(e) => { if (!form.current?.contains(e.relatedTarget as Node | null)) follow(false); }}>
+      <F name="revenue" label="Monthly revenue ($)" val={f.revenue} extra={{ min: '0' }} />
+      <F name="adb" label="Average daily balance ($)" val={f.adb} extra={{ min: '0' }} />
+      <F name="deposits" label="Deposits per month" val={f.deposits} extra={{ min: '0' }} />
+      <F name="nsf" label="NSF / negative days" val={f.nsf} extra={{ min: '0' }} />
+      <F name="fico" label="FICO score" val={f.fico} extra={{ min: '300', max: '850' }} />
+      <F name="tib" label="Time in business (months)" val={f.tib} extra={{ min: '0' }} />
+      <F name="positions" label="Open positions" val={f.positions} extra={{ min: '0' }} />
+      <label className="">Source<select name="confirmed" defaultValue={was.confirmed}><Options items={[['0', 'From application'], ['1', 'Confirmed from bank statements']]} /></select></label>
+      <div style={{ gridColumn: '1/-1' }}><button className="btn pri">Save underwriting</button></div>
+    </form>
+  );
+}
+
+// What getting the newest copy of this deal came to, when there is something to say about it.
+const CHECKED: Record<string, string> = { failed: 'Could not check for newer changes', deleted: 'This deal was deleted by someone else.', away: 'This deal was deleted, or you no longer have access to it.' };
+
 export function DealPage({ id }: { id: string }) {
   const crm = useCrm();
   const session = useSession();
@@ -188,6 +232,17 @@ export function DealPage({ id }: { id: string }) {
     mo.observe(document.head, { childList: true, subtree: true, characterData: true });
     return () => mo.disconnect();
   }, [title]);
+  // The newest copy of this deal: when the page opens, and when someone comes back to this tab. No timer, no reload.
+  const ready = !!crm, [checked, setChecked] = useState('');
+  useEffect(() => {
+    if (!ready) return;
+    let here = true;
+    const check = async () => { const r = await window.__CRM_BOOT?.refresh?.('deals', id); if (here) setChecked(r ? r.state : ''); };
+    const back = () => { if (document.visibilityState === 'visible') check(); };
+    check();
+    document.addEventListener('visibilitychange', back);
+    return () => { here = false; document.removeEventListener('visibilitychange', back); setChecked(''); };
+  }, [ready, id]);
   if (!crm) return <Loading />;
   const S = crm.S as any, h = crm.h;
   const d = h.deal(id);   // also finds a new deal by the number it had before its first save
@@ -318,7 +373,7 @@ export function DealPage({ id }: { id: string }) {
             <div className="card"><h2 style={{ marginBottom: 12 }}>At a glance</h2>
               <dl className="kv" style={{ gridTemplateColumns: '110px minmax(0,1fr)' }}>
                 <dt>Stage</dt><dd><StageBadge crm={crm} id={d.stage} /></dd>
-                <dt>Owner</dt><dd><select key={'o' + d.owner} className="inp" data-act="owner" data-id={d.id} aria-label="Owner" defaultValue={d.owner}><Options items={S.team.map((u: any) => [u.id, u.name])} /></select></dd>
+                <dt>Owner</dt><dd><LiveSelect value={d.owner} className="inp" data-act="owner" data-id={d.id} aria-label="Owner"><Options items={S.team.map((u: any) => [u.id, u.name])} /></LiveSelect></dd>
                 <dt>Amount</dt><dd>{C.amountText(d)}</dd><dt>Product</dt><dd>{d.product}</dd>
                 <dt>Paper</dt><dd><PaperBadge crm={crm} d={d} /><div className="t2" style={{ marginTop: 3 }}>{pp.why}</div></dd>
                 <dt className="mny">Commission</dt><dd className="mny">{C.money(C.estComm(S, d))} <span className="t2">{d.funding ? 'earned' : 'estimated'}</span></dd>
@@ -347,17 +402,7 @@ export function DealPage({ id }: { id: string }) {
     body = (
       <div className="split">
         <div className="card"><h2 style={{ marginBottom: 12 }}>Underwriting data</h2>
-          <form id="uwform" key={JSON.stringify(f)} className="fg" data-id={d.id}>
-            <F name="revenue" label="Monthly revenue ($)" val={f.revenue} extra={{ min: '0' }} />
-            <F name="adb" label="Average daily balance ($)" val={f.adb} extra={{ min: '0' }} />
-            <F name="deposits" label="Deposits per month" val={f.deposits} extra={{ min: '0' }} />
-            <F name="nsf" label="NSF / negative days" val={f.nsf} extra={{ min: '0' }} />
-            <F name="fico" label="FICO score" val={f.fico} extra={{ min: '300', max: '850' }} />
-            <F name="tib" label="Time in business (months)" val={f.tib} extra={{ min: '0' }} />
-            <F name="positions" label="Open positions" val={f.positions} extra={{ min: '0' }} />
-            <label className="">Source<select name="confirmed" defaultValue={f.confirmed ? '1' : '0'}><Options items={[['0', 'From application'], ['1', 'Confirmed from bank statements']]} /></select></label>
-            <div style={{ gridColumn: '1/-1' }}><button className="btn pri">Save underwriting</button></div>
-          </form>
+          <UwForm key={d.id} d={d} />
         </div>
         <div className="grid">
           <UwCard d={d} />
@@ -413,7 +458,7 @@ export function DealPage({ id }: { id: string }) {
         <tbody>{d.subs.length ? d.subs.map((x: any) => (
           <tr key={x.id}>
             <td className="t1">{lname(x.lender)}</td><td className="t2">{C.fdate(x.date)}</td>
-            <td><select key={x.status} className="inp" data-act="sub-status" data-id={d.id} data-s={x.id} aria-label="Status" defaultValue={x.status}><Options items={SUB_ST} /></select><div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><SourceTag s={x} /><SentProof s={x} /></div></td>
+            <td><LiveSelect value={x.status} className="inp" data-act="sub-status" data-id={d.id} data-s={x.id} aria-label="Status"><Options items={SUB_ST} /></LiveSelect><div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><SourceTag s={x} /><SentProof s={x} /></div></td>
             <td className="t2">{x.note}</td>
             <td><a className="btn sm" href={`#lend-${d.id}-${x.id}`}>Lender page</a> {x.status === 'Approved' ? <button className="btn sm pri" data-act="new-offer" data-id={d.id} data-l={x.lender}>Add offer</button> : null}</td>
           </tr>
@@ -573,12 +618,13 @@ export function DealPage({ id }: { id: string }) {
           <button className="btn" data-act="holdup" data-id={d.id} style={{ color: 'var(--acc)' }}>✦ What&apos;s holding this up?</button>
           <button className="btn" data-act="tab" data-v="activity">Log activity</button>
           <button className="btn pri" data-act="fund" data-id={d.id}>Mark Funded</button>
-          <select key={'s' + d.stage} className="inp" data-act="stage" data-id={d.id} aria-label="Move stage" style={{ height: 36, fontWeight: 600 }} defaultValue={d.stage}>
+          <LiveSelect key={d.id} value={d.stage} className="inp" data-act="stage" data-id={d.id} aria-label="Move stage" style={{ height: 36, fontWeight: 600 }}>
             <Options items={S.stages.map((x: any) => [x.id, x.id === d.stage ? 'Stage: ' + x.name : 'Move to ' + x.name])} />
-          </select>
+          </LiveSelect>
           <button className="btn ghost" data-act="del-deal" data-id={d.id} aria-label="Archive deal">Archive</button>
         </div>
       </div>
+      {checked === 'failed' ? <p className="t2" role="status" style={{ margin: '6px 0 0', color: 'var(--warn)' }}>{CHECKED.failed}</p> : CHECKED[checked] ? <div className="alert warn" role="alert" style={{ marginTop: 12 }}><div><b>{CHECKED[checked]}</b></div></div> : null}
       <div className={'stage ' + (s.type === 'won' ? 'won' : s.type === 'lost' ? 'lost' : '')}>
         {track.map((x: any) => (
           <button key={x.id} className={x.id === d.stage ? 'cur' : C.sIdx(S, x.id) < ci && s.type !== 'lost' ? 'done' : ''} data-act="setstage" data-id={d.id} data-v={x.id} title={'Move to ' + x.name}><i />{x.name}</button>

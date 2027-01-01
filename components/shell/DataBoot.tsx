@@ -8,14 +8,14 @@ import { preload } from 'react-dom';
 import Script from 'next/script';
 import { createClient } from '@/lib/supabase/client';
 import { useSession } from '@/components/auth/SessionProvider';
-import { addTimeline, createSync, load, readTimeline, type SyncStatus } from '@/lib/crm/sync';
+import { addTimeline, createSync, load, readTimeline, type Newest, type SyncStatus } from '@/lib/crm/sync';
 import { cleanUpsWaiting, followTimeline, type Timeline } from '@/lib/crm/timeline';
 
 const BUILD_V = process.env.NEXT_PUBLIC_BUILD || 'b20261230a';
 const ENGINE = '/legacy/crm-engine.js?v=' + BUILD_V;
 
 declare global {
-  interface Window { __CRM_BOOT?: { S: any; floor: Record<string, number>; persist: (S: any) => void; timeline?: Timeline; now?: (code: string) => string; saved?: (code: string) => Promise<string> }; __crmAssets?: ReturnType<typeof createAssets>; __crmSample?: ReturnType<typeof createSample>; __crmHook?: typeof sendHook; __crmDraft?: (deal: string, lenders: string[]) => Promise<any>; __CRM_SEED?: any }
+  interface Window { __CRM_BOOT?: { S: any; floor: Record<string, number>; persist: (S: any) => void; timeline?: Timeline; now?: (code: string) => string; saved?: (code: string) => Promise<string>; refresh?: (table: 'deals' | 'leads', code: string) => Promise<Newest> | null }; __crmAssets?: ReturnType<typeof createAssets>; __crmSample?: ReturnType<typeof createSample>; __crmHook?: typeof sendHook; __crmDraft?: (deal: string, lenders: string[]) => Promise<any>; __CRM_SEED?: any }
 }
 
 // Loads the workspace from Supabase, hands it to the CRM engine, and saves every change back.
@@ -92,7 +92,12 @@ export function DataBoot() {
             if (window.__CRM) { window.__CRM.v++; window.dispatchEvent(new Event('crm:change')); }
           });
           setTl(follow.state);
-          window.__CRM_BOOT = { S, floor, persist: (x) => sync.persist(x), timeline: follow, now: sync.now, saved: sync.saved };
+          // the newest copy of one deal or lead; the pages show it without a reload
+          const refresh = (table: 'deals' | 'leads', code: string) => sync.refresh(window.__CRM?.S ?? S!, table, code)?.then((r) => {
+            if (r.changed && window.__CRM) { window.__CRM.v++; window.dispatchEvent(new Event('crm:change')); }
+            return r;
+          }) ?? null;
+          window.__CRM_BOOT = { S, floor, persist: (x) => sync.persist(x), timeline: follow, now: sync.now, saved: sync.saved, refresh };
           addEventListener('beforeunload', (e) => { if (sync.busy()) e.preventDefault(); });
           if (cleanUpsWaiting(S)) await follow.ready;   // a one-time clean-up still has to run, and it may need the timeline
         }

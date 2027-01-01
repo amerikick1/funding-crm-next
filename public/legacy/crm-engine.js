@@ -178,8 +178,19 @@ const opts=(arr,val)=>arr.map(o=>{const[v,l]=Array.isArray(o)?o:[o,o];return`<op
 const F=(name,label,val='',type='text',extra='')=>`<label class="${extra.includes('wide')?'w':''}">${esc(label)}<input name="${name}" type="${type}" value="${esc(val)}" ${extra.replace('wide','')}></label>`;
 const FS=(name,label,arr,val,extra='')=>`<label class="${extra.includes('wide')?'w':''}">${esc(label)}<select name="${name}" ${extra.replace('wide','')}>${opts(arr,val)}</select></label>`;
 const FT=(name,label,val='')=>`<label class="w">${esc(label)}<textarea name="${name}">${esc(val)}</textarea></label>`;
-let onSave=null;
-function modal(title,body,cb,label='Save'){onSave=cb;$('#mbox').innerHTML=`<form id="mform"><h2>${esc(title)}</h2><div class="fg">${body}</div><div class="mact"><button type="button" class="btn" data-act="mclose">Cancel</button><button class="btn pri">${esc(label)}</button></div></form>`;$('#modal').hidden=false;const f=$('#mform [name]');f&&f.focus()}
+let onSave=null,checkFor=null,formWas={};   // formWas: what the open form showed when it opened, so saving applies only what was changed in it
+const shown=f=>f&&f.elements?Object.fromEntries(new FormData(f)):{};
+function modal(title,body,cb,label='Save',note=''){onSave=cb;checkFor=null;if(note)body=`<p class="w t2" role="status" style="grid-column:1/-1;margin:0;color:var(--warn)">${esc(note)}</p>`+body;$('#mbox').innerHTML=`<form id="mform"><h2>${esc(title)}</h2><div class="fg">${body}</div><div class="mact"><button type="button" class="btn" data-act="mclose">Cancel</button><button class="btn pri">${esc(label)}</button></div></form>`;$('#modal').hidden=false;formWas=shown($('#mform'));const f=$('#mform [name]');f&&f.focus()}
+/* Edit: the newest copy of this one record first (lib/crm/sync.ts, never more than 2 seconds), then the form.
+   A record that is not in the database yet opens at once. Someone who moved on meanwhile gets no form. */
+const checking=new Map();   // buttons that say "Checking…" now -> their own text; checkFor: the one whose form is still wanted
+async function newestFirst(a,kind,id,show){if(checking.has(a))return;
+  const b=window.__CRM_BOOT,wait=b&&b.refresh&&b.refresh(kind,id);if(!wait){show('');return}
+  const at=location.pathname;let r;checkFor=a;checking.set(a,a.textContent);a.textContent='Checking…';
+  try{r=await wait}catch(e){r={state:'failed'}}finally{a.textContent=checking.get(a);checking.delete(a)}
+  if(checkFor!==a||location.pathname!==at||!$('#modal').hidden)return;
+  if(r.state!=='deleted'&&r.state!=='away'){show(r.state==='failed'?'Could not check for newer changes':'');return}
+  const what=kind==='deals'?'deal':'lead';modal(r.state==='deleted'?'Deleted':'Not available',`<p class="w" style="grid-column:1/-1;margin:0;color:var(--ink);font-weight:400">This ${what} was deleted${r.state==='deleted'?' by someone else':', or you no longer have access to it'}.</p>`,()=>{},'OK')}
 const closeModal=()=>{$('#modal').hidden=true;onSave=null;$('#mbox').classList.remove('wide')};
 const teamOpts=()=>S.team.map(u=>[u.id,u.name]);
 let PH_EXTRA='';
@@ -494,13 +505,14 @@ function dealView(id){
 const actRow=a=>`<div><span class="ic">${esc((a.type||'?').slice(0,2))}</span><div><div>${esc(a.text)}</div><div class="t2">${esc(a.type)}${a.by?' · '+esc(user(a.by).name):''} · ${ago(a.t)}</div></div></div>`;
 
 /* ---------- forms ---------- */
-function dealForm(d,cb){d=d||{contact:{},product:'MCA',industry:INDUSTRIES[0],state:'MA',source:SOURCES[0],owner:S.settings.user};
-  modal(d.id?'Edit deal':'New deal',F('business','Business name',d.business,'text','required wide')+FS('industry','Industry',INDUSTRIES,d.industry)+FS('product','Product',PRODUCTS,d.product)+F('amount','Requested amount ($)',d.amount||'','number','required min="0"')+F('use','Use of funds',d.use||'')+F('city','City',d.city||'')+FS('state','State',STATES,d.state)+F('cname','Contact name',d.contact.name||'','text','required')+F('ctitle','Contact title',d.contact.title||'Owner')+F('cphone','Phone',d.contact.phone||'','tel')+F('cemail','Email',d.contact.email||'','email')+FS('source','Source',SOURCES,d.source)+FS('owner','Owner',teamOpts(),d.owner),cb,d.id?'Save':'Create deal')}
-const fromForm=(d,v)=>{Object.assign(d,{business:v.business.trim(),industry:v.industry,product:v.product,amount:+v.amount||0,use:v.use,city:v.city,state:v.state,source:v.source,owner:v.owner});d.contact={name:v.cname,title:v.ctitle,phone:v.cphone,email:v.cemail};need(d).forEach(k=>{if(!(k in d.docs))d.docs[k]=false})};
+function dealForm(d,cb,note){d=d||{contact:{},product:'MCA',industry:INDUSTRIES[0],state:'MA',source:SOURCES[0],owner:S.settings.user};
+  modal(d.id?'Edit deal':'New deal',F('business','Business name',d.business,'text','required wide')+FS('industry','Industry',INDUSTRIES,d.industry)+FS('product','Product',PRODUCTS,d.product)+F('amount','Requested amount ($)',d.amount||'','number','required min="0"')+F('use','Use of funds',d.use||'')+F('city','City',d.city||'')+FS('state','State',STATES,d.state)+F('cname','Contact name',d.contact.name||'','text','required')+F('ctitle','Contact title',d.contact.title||'Owner')+F('cphone','Phone',d.contact.phone||'','tel')+F('cemail','Email',d.contact.email||'','email')+FS('source','Source',SOURCES,d.source)+FS('owner','Owner',teamOpts(),d.owner),cb,d.id?'Save':'Create deal',note)}
+// was: what the form showed when it opened. Only what differs was changed by this person; the rest may be newer by now
+const fromForm=(d,v,was={})=>{const ch=k=>v[k]!==was[k],c=d.contact=d.contact||{};if(ch('business'))d.business=v.business.trim();if(ch('amount'))d.amount=+v.amount||0;['industry','product','use','city','state','source','owner'].forEach(k=>{if(ch(k))d[k]=v[k]});['name','title','phone','email'].forEach(k=>{if(ch('c'+k))c[k]=v['c'+k]});need(d).forEach(k=>{if(!(k in d.docs))d.docs[k]=false})};
 const nextId=(arr,p,base)=>{const f=window.__CRM_BOOT&&window.__CRM_BOOT.floor||{};const n=Math.max(base,f[p]||0,...arr.map(x=>+String(x.id).split('-')[1]||0))+1;f[p]=n;return p+n};
 function newDeal(pre){dealForm(pre,v=>{const d={id:nextId(S.deals,'D-',1000),created:Date.now(),stage:pre&&pre.stage||'NEW',fin:{revenue:0,adb:0,deposits:0,nsf:0,fico:0,tib:0,positions:0,confirmed:false},docs:{},files:{},subs:[],offers:[],funding:null,act:[]};fromForm(d,v);if(pre&&pre.fin)Object.assign(d.fin,pre.fin);d.act.push({t:Date.now(),type:'System',by:S.settings.user,text:'Deal created'+(pre&&pre.leadId?' from lead '+curNo(pre.leadId):'')});d.updated=Date.now();S.deals.push(d);if(typeof hook==='function')hook('deal.created',{d});if(pre&&pre.leadId){const l=S.leads.find(x=>x.id===curNo(pre.leadId));if(l){l.status='Converted';l.deal=d.id}}save();__R.hash='deal-'+d.id;toast('Deal '+d.id+' created')})}
-function leadForm(l){const isNew=!l;l=l||{status:'New',source:SOURCES[0],product:'MCA',owner:S.settings.user,state:'MA'};
-  modal(isNew?'New lead':'Edit lead',F('business','Business name',l.business||'','text','required')+F('name','Contact name',l.name||'','text','required')+F('phone','Phone',l.phone||'','tel')+F('email','Email',l.email||'','email')+F('city','City',l.city||'')+FS('state','State',STATES,l.state)+FS('product','Product',PRODUCTS,l.product)+F('amount','Requested amount ($)',l.amount||'','number','min="0"')+FS('source','Source',SOURCES,l.source)+FS('status','Status',['New','Contacted','Qualified','Unqualified','Converted'],l.status)+FS('owner','Owner',teamOpts(),l.owner)+FT('notes','Notes',l.notes||''),v=>{Object.assign(l,v,{amount:+v.amount||0});if(isNew){l.id=nextId(S.leads,'L-',2100);l.created=Date.now();S.leads.push(l);audit('Lead '+l.id+' '+l.business+' created');fire('lead.created',{l})}rerender();toast(isNew?'Lead added':'Lead saved')})}
+function leadForm(l,note){const isNew=!l;l=l||{status:'New',source:SOURCES[0],product:'MCA',owner:S.settings.user,state:'MA'};
+  modal(isNew?'New lead':'Edit lead',F('business','Business name',l.business||'','text','required')+F('name','Contact name',l.name||'','text','required')+F('phone','Phone',l.phone||'','tel')+F('email','Email',l.email||'','email')+F('city','City',l.city||'')+FS('state','State',STATES,l.state)+FS('product','Product',PRODUCTS,l.product)+F('amount','Requested amount ($)',l.amount||'','number','min="0"')+FS('source','Source',SOURCES,l.source)+FS('status','Status',['New','Contacted','Qualified','Unqualified','Converted'],l.status)+FS('owner','Owner',teamOpts(),l.owner)+FT('notes','Notes',l.notes||''),(v,was)=>{if(!isNew)v=Object.fromEntries(Object.entries(v).filter(([k,x])=>x!==was[k]));Object.assign(l,v,'amount' in v?{amount:+v.amount||0}:{});if(isNew){l.id=nextId(S.leads,'L-',2100);l.created=Date.now();S.leads.push(l);audit('Lead '+l.id+' '+l.business+' created');fire('lead.created',{l})}rerender();toast(isNew?'Lead added':'Lead saved')},'Save',note)}
 function lenderForm(l){const isNew=!l;l=l||{products:['MCA'],minAmt:0,maxAmt:0,minRev:15000,minFico:550,minTib:6,minPos:0,maxPos:3,maxNsf:5,minAdb:0,minDeposits:0,noInd:[],noStates:[],points:S.settings.defPoints||5,days:2,stage:null,active:true};
   // tick lists: a normal click adds or removes one. A saved value that is not in the list stays shown and saved
   const picked=(a,none)=>a.length?a.join(', '):none;
@@ -534,14 +546,14 @@ function repPick(v){const n=String(v.repNew||'').trim();return n?'name:'+n:(v.re
 function repSet(f,name){const u=S.team.find(x=>String(x.name).toLowerCase()===String(name||'').toLowerCase());f.rep=u?u.id:'';f.repName=name||''}
 // Owners only (the database checks it): change a funding by hand. Only changed fields are sent; the change is logged on the deal.
 function editFundForm(d,f){const lids=[...new Set([f.lender,...S.lenders.filter(l=>l.active!==false).map(l=>l.id)].filter(Boolean))];
-  const day=localISO(f.date||Date.now());
+  const day=localISO(f.date||Date.now()),f0={...f},rep0=repVal(f,d);   // the funding as the form shows it: it may be updated while the form is open
   modal('Edit funding · '+(f.id||d.id),FS('lender','Funder / lender',lids.map(i=>[i,lender(i).name]),f.lender)+F('amount','Funded amount ($)',f.amount||'','number','required min="1" step="0.01"')+F('date','Funded date',day,'date','required')+F('points','Points (%)',f.points??'','number','step="0.01" min="0" max="100" required')+F('psf','PSF ($), optional',f.psf??'','number','step="0.01" min="0"')
     +F('term','Term',f.termCount||'','number','min="1"')+FS('unit','Term unit',[['days','Days (payments)'],['weeks','Weeks'],['months','Months']],f.termUnit||'days')
     +FS('freq','Payment frequency',[['daily','Daily'],['weekly','Weekly']],f.freq||'daily')+FS('type','Funding type',[['new','New deal'],['renewal','Renewal']],f.type||'new')
     +FS('rep','Rep (assigned to the deal)',repOpts(),repVal(f,d))+F('repNew','Or type a name (no login)','','text','maxlength="80"')+FS('paid','Commission paid',[['no','Not paid yet'],['yes','Paid']],f.paid?'yes':'no'),
-  async v=>{const p={};if(v.lender!==f.lender)p.lender=v.lender;if(+v.amount!==+f.amount)p.amount=+v.amount;if(v.date!==day)p.date=v.date;if(+v.points!==+f.points)p.points=+v.points;const np=v.psf===''?null:+v.psf;if(np!==(f.psf??null))p.psf=np;
-    if(v.term&&+v.term!==+f.termCount)p.term_count=+v.term;if(v.term&&v.unit!==(f.termUnit||'days'))p.term_unit=v.unit;if(v.freq!==(f.freq||'daily'))p.freq=v.freq;if(v.type!==(f.type||'new'))p.type=v.type;
-    const rp=repPick(v);if(rp&&rp!==repVal(f,d))p.rep=rp;if((v.paid==='yes')!==!!f.paid)p.paid=v.paid==='yes';
+  async v=>{const p={};if(v.lender!==f0.lender)p.lender=v.lender;if(+v.amount!==+f0.amount)p.amount=+v.amount;if(v.date!==day)p.date=v.date;if(+v.points!==+f0.points)p.points=+v.points;const np=v.psf===''?null:+v.psf;if(np!==(f0.psf??null))p.psf=np;
+    if(v.term&&+v.term!==+f0.termCount)p.term_count=+v.term;if(v.term&&v.unit!==(f0.termUnit||'days'))p.term_unit=v.unit;if(v.freq!==(f0.freq||'daily'))p.freq=v.freq;if(v.type!==(f0.type||'new'))p.type=v.type;
+    const rp=repPick(v);if(rp&&rp!==rep0)p.rep=rp;if((v.paid==='yes')!==!!f0.paid)p.paid=v.paid==='yes';
     if(!Object.keys(p).length){toast('Nothing changed');return}
     toast('Saving funding…');let j;try{const r=await fetch('/api/fundings/edit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:f.id||d.id,changes:p})});j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Could not save the funding.')}catch(e){toast(e.message);return}
     // keep this page in step with what the server saved (so the next save writes the same values)
@@ -1249,8 +1261,8 @@ document.addEventListener('click',e=>{
 function act(a,e){const k=a.dataset.act,id=curNo(a.dataset.id),d=id&&deal(id);
   const A={
   mclose:closeModal,'new-deal':()=>newDeal(),'new-lead':()=>leadForm(),'new-task':()=>taskForm(curNo(a.dataset.deal)),'new-lender':()=>lenderForm(),'new-member':()=>memberForm(),
-  'edit-lead':()=>leadForm(S.leads.find(l=>l.id===id)),'edit-lender':()=>lenderForm(S.lenders.find(l=>l.id===id)),'edit-member':()=>memberForm(S.team.find(u=>u.id===id)),
-  'edit-deal':()=>dealForm(d,v=>{const snap=dealSnap(d);fromForm(d,v);const diff=snapDiff(snap,dealSnap(d));log(d,'Edit',diff.length?diff.length+' field'+(diff.length>1?'s':'')+' changed':'Details saved, nothing changed');if(diff.length)d.act[0].diff=diff;rerender();toast('Saved')}),
+  'edit-lead':()=>newestFirst(a,'leads',id,note=>leadForm(S.leads.find(l=>l.id===id),note)),'edit-lender':()=>lenderForm(S.lenders.find(l=>l.id===id)),'edit-member':()=>memberForm(S.team.find(u=>u.id===id)),
+  'edit-deal':()=>newestFirst(a,'deals',id,note=>dealForm(d,(v,was)=>{const snap=dealSnap(d);fromForm(d,v,was);const diff=snapDiff(snap,dealSnap(d));log(d,'Edit',diff.length?diff.length+' field'+(diff.length>1?'s':'')+' changed':'Details saved, nothing changed');if(diff.length)d.act[0].diff=diff;rerender();toast('Saved')},note)),
   convert:()=>{const l=S.leads.find(x=>x.id===id);newDeal({business:l.business,contact:{name:l.name,phone:l.phone,email:l.email,title:'Owner'},city:l.city,state:l.state,product:l.product,amount:l.amount,source:l.source,owner:l.owner,industry:INDUSTRIES[0],stage:'CON',leadId:l.id})},
   leadf:()=>{leadF=a.dataset.v;render()},taskf:()=>{taskF=a.dataset.v;render()},subf:()=>{subF=a.dataset.v;render()},
   mode:()=>{dealsMode=a.dataset.v;render()},board:()=>{dealsMode='board';if(__R.hash==='#deals')render();else __R.hash='deals'},quick:()=>{DF.quick=DF.quick===a.dataset.v?'':a.dataset.v;render()},
@@ -1300,8 +1312,8 @@ document.addEventListener('change',e=>{const a=e.target.closest('[data-act]');if
 });
 document.addEventListener('input',e=>{if(e.target.dataset.act==='dq'){DF.q=e.target.value;const pos=e.target.selectionStart;render();const i=$('[data-act=dq]');i.focus();i.setSelectionRange(pos,pos)}});
 document.addEventListener('submit',e=>{const f=e.target;e.preventDefault();const v=Object.fromEntries(new FormData(f));
-  if(f.id==='mform'&&onSave){if(v.deal)v.deal=curNo(v.deal);const cb=onSave;closeModal();cb(v);return}
-  if(f.id==='uwform'){const d=deal(f.dataset.id);const snap=dealSnap(d);['revenue','adb','deposits','nsf','fico','tib','positions'].forEach(k=>d.fin[k]=+v[k]||0);d.fin.confirmed=v.confirmed==='1';const diff=snapDiff(snap,dealSnap(d));log(d,'Underwriting',diff.length?'Underwriting: '+diff.length+' field'+(diff.length>1?'s':'')+' changed':'Underwriting saved');if(diff.length)d.act[0].diff=diff;rerender();toast('Underwriting saved')}
+  if(f.id==='mform'&&onSave){if(v.deal)v.deal=curNo(v.deal);const cb=onSave,was=formWas;closeModal();cb(v,was);return}
+  if(f.id==='uwform'){const d=deal(f.dataset.id);const snap=dealSnap(d),was=JSON.parse(f.dataset.was||'{}'),ch=k=>v[k]!==was[k];['revenue','adb','deposits','nsf','fico','tib','positions'].forEach(k=>{if(ch(k))d.fin[k]=+v[k]||0});if(ch('confirmed'))d.fin.confirmed=v.confirmed==='1';const diff=snapDiff(snap,dealSnap(d));log(d,'Underwriting',diff.length?'Underwriting: '+diff.length+' field'+(diff.length>1?'s':'')+' changed':'Underwriting saved');if(diff.length)d.act[0].diff=diff;rerender();toast('Underwriting saved')}
   if(f.id==='noteform'){const d=deal(f.dataset.id);if(!v.text.trim())return;d.act.unshift({t:Date.now(),type:v.type,by:S.settings.user,text:v.text.trim()});d.updated=Date.now();f.reset();rerender();toast('Logged')}
   if(f.id==='wsform'){S.settings.company=v.company.trim()||'Allstate Fund Pros CRM';S.settings.user=v.user;S.settings.defPoints=+v.defPoints||0;rerender();toast('Workspace saved')}
 });

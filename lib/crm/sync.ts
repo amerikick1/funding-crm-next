@@ -162,6 +162,48 @@ function timeline(rows: Obj[], byPos: (a: Obj, b: Obj) => number) {
   return [...rows].sort((a, b) => ms(b.occurred_at) - ms(a.occurred_at) || byPos(a, b));
 }
 
+// Database rows -> the app's records. Used when everything is loaded, and when the newest copy of one record is read.
+function records(maps: Maps) {
+  const mk = (id: string | null) => (id ? maps.memberKey.get(id) ?? '' : '');
+  const lc = (id: string | null) => (id ? maps.lenderCode.get(id) ?? '' : '');
+  const ex = (r: Obj) => { const { pos: _p, ...e } = r.extra || {}; return e; };
+  const toFunding = (f: Obj) => ({ ...ex(f), id: f.code, lender: f.extra?.lender ?? lc(f.lender_id), amount: num(f.amount), date: ms(f.funded_at), points: num(f.points), commission: num(f.commission), paid: f.commission_paid,
+    termCount: f.term_count ?? null, termUnit: f.term_unit ?? null, freq: f.payment_freq ?? null, type: f.funding_type ?? null, renewalDate: f.renewal_date ?? null,
+    markedBy: f.marked_by ? mk(f.marked_by) : null, markedAt: ms(f.marked_at), rep: f.rep_id ? mk(f.rep_id) : '', repName: f.rep_name || '', psf: num(f.psf), source: f.source || 'manual' });
+  const byPos = (a: Obj, b: Obj) => (a.extra?.pos ?? 0) - (b.extra?.pos ?? 0) || ms(a.created_at) - ms(b.created_at);   // two people can add at the same place: the older one first
+  const toDeal = (d: Obj, docRows: Obj[] = [], subRows: Obj[] = [], offerRows: Obj[] = [], fundRows: Obj[] = []): Obj => {
+    subRows = [...subRows].sort(byPos); offerRows = [...offerRows].sort(byPos);
+    const docs: Obj = { ...(d.extra?.docsRest || {}) }, files: Obj = { ...(d.extra?.filesRest || {}) }, blobs: Obj = { ...(d.extra?.blobsRest || {}) };
+    for (const r of docRows) {
+      docs[r.doc_key] = r.received; if (r.file_name !== null) files[r.doc_key] = r.file_name;
+      if (r.storage_path) blobs[r.doc_key] = { id: r.storage_path, name: r.file_name || '', type: r.mime_type || '', size: r.size_bytes ?? 0, t: Date.parse(r.updated_at),
+        ...(r.extracted ? { ai: { type: r.extracted.type || '', signed: r.extracted.signed ?? null } } : {}) }; // ai: Claude has read this file
+    }
+    // several fundings per deal, oldest first; d.funding stays the newest one (same object) for older code
+    const fl = [...fundRows].sort((a, b) => (ms(a.funded_at) || 0) - (ms(b.funded_at) || 0)).map(toFunding), f = fl.length ? fl[fl.length - 1] : null;
+    const { docsRest: _a, filesRest: _b, blobsRest: _c, contactRest, finRest, subsUnlinked, offersUnlinked, pos: _p, ...x } = d.extra || {};
+    return {
+      ...x, id: d.code, business: d.business, industry: d.industry, product: d.product, amount: num(d.amount), use: d.use_of_funds,
+      city: d.city, state: d.state, source: d.source, owner: d.owner_id ? mk(d.owner_id) : (x.owner ?? ''), stage: d.stage, created: ms(d.created_at),
+      // last time anything on the deal changed (deal, lender lines, offers), for "last activity" and stalled alerts
+      touched: Math.max(ms(d.updated_at) || 0, ...subRows.map((s) => ms(s.updated_at) || 0), ...offerRows.map((o) => ms(o.updated_at) || 0)),
+      contact: { ...(contactRest || {}), name: d.contact_name, title: d.contact_title, phone: d.contact_phone, email: d.contact_email },
+      fin: { ...(finRest || {}), revenue: num(d.monthly_revenue), adb: num(d.avg_daily_balance), deposits: d.monthly_deposits, nsf: d.nsf_count,
+        fico: d.fico, tib: d.tib_months, positions: d.positions, confirmed: d.financials_confirmed },
+      docs, files, ...(Object.keys(blobs).length ? { blobs } : {}),
+      subs: [...subRows.map((s) => ({ ...ex(s), pos: s.extra?.pos ?? 0, id: s.code, lender: lc(s.lender_id), date: ms(s.submitted_at), status: s.status, note: s.note, sheetRow: s.sheet_row })), ...(subsUnlinked || [])].sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).map(({ pos: _p, ...s }) => s),
+      offers: [...offerRows.map((o) => ({ ...ex(o), pos: o.extra?.pos ?? 0, id: o.code, lender: lc(o.lender_id), amount: num(o.amount), factor: num(o.factor), term: o.term, freq: o.frequency, points: num(o.points), status: o.status, date: ms(o.offered_at) })), ...(offersUnlinked || [])].sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).map(({ pos: _p, ...o }) => o),
+      funding: f, fundings: fl,
+      act: [],   // filled by addTimeline()
+      ref: d.external_ref, sourceRaw: d.source_raw, agent: x.agent ?? (d.agent_name || null),
+    };
+  };
+  const toLead = (l: Obj): Obj => ({ ...ex(l), id: l.code, name: l.name, business: l.business, phone: l.phone, email: l.email, city: l.city, state: l.state,
+      source: l.source, amount: num(l.amount), status: l.status, owner: l.extra?.owner ?? mk(l.owner_id), created: ms(l.created_at), notes: l.notes,
+      ...(l.product !== null ? { product: l.product } : {}), ...(l.industry ? { industry: l.industry } : {}), ...(l.use_of_funds ? { use: l.use_of_funds } : {}) });
+  return { mk, lc, ex, byPos, toDeal, toLead };
+}
+
 // =====================================================================================
 // LOAD: database -> S
 // =====================================================================================
@@ -220,19 +262,10 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
   const initialized = !!w.initialized_at || deals.length > 0 || lenders.length > 0 || leads.length > 0 || members.length > 1;
   if (!initialized) return { S: null, initialized, maps, timeline };
 
-  const mk = (id: string | null) => (id ? maps.memberKey.get(id) ?? '' : '');
-  const lc = (id: string | null) => (id ? maps.lenderCode.get(id) ?? '' : '');
-  const ex = (r: Obj) => { const { pos: _p, ...e } = r.extra || {}; return e; };
-  const toFunding = (f: Obj) => ({ ...ex(f), id: f.code, lender: f.extra?.lender ?? lc(f.lender_id), amount: num(f.amount), date: ms(f.funded_at), points: num(f.points), commission: num(f.commission), paid: f.commission_paid,
-    termCount: f.term_count ?? null, termUnit: f.term_unit ?? null, freq: f.payment_freq ?? null, type: f.funding_type ?? null, renewalDate: f.renewal_date ?? null,
-    markedBy: f.marked_by ? mk(f.marked_by) : null, markedAt: ms(f.marked_at), rep: f.rep_id ? mk(f.rep_id) : '', repName: f.rep_name || '', psf: num(f.psf), source: f.source || 'manual' });
-  const byPos = (a: Obj, b: Obj) => (a.extra?.pos ?? 0) - (b.extra?.pos ?? 0) || ms(a.created_at) - ms(b.created_at);   // two people can add at the same place: the older one first
+  const { mk, lc, ex, byPos, toDeal, toLead } = records(maps);
   const newest = (col: string) => (a: Obj, b: Obj) => ms(b[col]) - ms(a[col]);
   const group = (rows: Obj[], key: string) => { const g = new Map<string, Obj[]>(); for (const r of rows) { const k = r[key]; if (!g.has(k)) g.set(k, []); g.get(k)!.push(r); } return g; };
-  const subsBy = group(subs.sort(byPos), 'deal_id'), offersBy = group(offers.sort(byPos), 'deal_id'), docsBy = group(documents, 'deal_id');
-  // several fundings per deal, oldest first; d.funding stays the newest one (same object) for older code
-  const fundBy = new Map<string, Obj[]>();
-  for (const f of [...fundings].sort((a, b) => (ms(a.funded_at) || 0) - (ms(b.funded_at) || 0))) { const l = fundBy.get(f.deal_id) || []; l.push(f); fundBy.set(f.deal_id, l); }
+  const subsBy = group(subs, 'deal_id'), offersBy = group(offers, 'deal_id'), docsBy = group(documents, 'deal_id'), fundBy = group(fundings, 'deal_id');
   const ls = w.legacy_state || {};
   const me = members.find((m) => m.id === ctx.myMemberId);
   let theme: string | undefined; try { theme = localStorage.getItem(THEME_KEY) || undefined; } catch { /* private mode */ }
@@ -250,34 +283,8 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
       days: l.funding_days, active: l.active, notes: l.notes, sheetName: l.sheet_name, stage: l.stage, inactiveWhy: l.inactive_reason,
       portal: l.portal, maxNsf: l.max_nsf, minPos: l.min_positions, minAdb: num(l.min_adb), minDeposits: l.min_deposits,
       restricted: l.restricted, ...(l.tiers?.length ? { tiers: l.tiers } : {}) })),
-    deals: deals.sort(byPos).map((d) => {
-      const docs: Obj = { ...(d.extra?.docsRest || {}) }, files: Obj = { ...(d.extra?.filesRest || {}) }, blobs: Obj = { ...(d.extra?.blobsRest || {}) };
-      for (const r of docsBy.get(d.id) || []) {
-        docs[r.doc_key] = r.received; if (r.file_name !== null) files[r.doc_key] = r.file_name;
-        if (r.storage_path) blobs[r.doc_key] = { id: r.storage_path, name: r.file_name || '', type: r.mime_type || '', size: r.size_bytes ?? 0, t: Date.parse(r.updated_at),
-          ...(r.extracted ? { ai: { type: r.extracted.type || '', signed: r.extracted.signed ?? null } } : {}) }; // ai: Claude has read this file
-      }
-      const fl = (fundBy.get(d.id) || []).map(toFunding), f = fl.length ? fl[fl.length - 1] : null;
-      const { docsRest: _a, filesRest: _b, blobsRest: _c, contactRest, finRest, subsUnlinked, offersUnlinked, pos: _p, ...x } = d.extra || {};
-      return {
-        ...x, id: d.code, business: d.business, industry: d.industry, product: d.product, amount: num(d.amount), use: d.use_of_funds,
-        city: d.city, state: d.state, source: d.source, owner: d.owner_id ? mk(d.owner_id) : (x.owner ?? ''), stage: d.stage, created: ms(d.created_at),
-        // last time anything on the deal changed (deal, lender lines, offers), for "last activity" and stalled alerts
-        touched: Math.max(ms(d.updated_at) || 0, ...(subsBy.get(d.id) || []).map((s) => ms(s.updated_at) || 0), ...(offersBy.get(d.id) || []).map((o) => ms(o.updated_at) || 0)),
-        contact: { ...(contactRest || {}), name: d.contact_name, title: d.contact_title, phone: d.contact_phone, email: d.contact_email },
-        fin: { ...(finRest || {}), revenue: num(d.monthly_revenue), adb: num(d.avg_daily_balance), deposits: d.monthly_deposits, nsf: d.nsf_count,
-          fico: d.fico, tib: d.tib_months, positions: d.positions, confirmed: d.financials_confirmed },
-        docs, files, ...(Object.keys(blobs).length ? { blobs } : {}),
-        subs: [...(subsBy.get(d.id) || []).map((s) => ({ ...ex(s), pos: s.extra?.pos ?? 0, id: s.code, lender: lc(s.lender_id), date: ms(s.submitted_at), status: s.status, note: s.note, sheetRow: s.sheet_row })), ...(subsUnlinked || [])].sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).map(({ pos: _p, ...s }) => s),
-        offers: [...(offersBy.get(d.id) || []).map((o) => ({ ...ex(o), pos: o.extra?.pos ?? 0, id: o.code, lender: lc(o.lender_id), amount: num(o.amount), factor: num(o.factor), term: o.term, freq: o.frequency, points: num(o.points), status: o.status, date: ms(o.offered_at) })), ...(offersUnlinked || [])].sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0)).map(({ pos: _p, ...o }) => o),
-        funding: f, fundings: fl,
-        act: [],   // filled by addTimeline()
-        ref: d.external_ref, sourceRaw: d.source_raw, agent: x.agent ?? (d.agent_name || null),
-      };
-    }),
-    leads: leads.sort(byPos).map((l) => ({ ...ex(l), id: l.code, name: l.name, business: l.business, phone: l.phone, email: l.email, city: l.city, state: l.state,
-      source: l.source, amount: num(l.amount), status: l.status, owner: l.extra?.owner ?? mk(l.owner_id), created: ms(l.created_at), notes: l.notes,
-      ...(l.product !== null ? { product: l.product } : {}), ...(l.industry ? { industry: l.industry } : {}), ...(l.use_of_funds ? { use: l.use_of_funds } : {}) })),
+    deals: deals.sort(byPos).map((d) => toDeal(d, docsBy.get(d.id), subsBy.get(d.id), offersBy.get(d.id), fundBy.get(d.id))),
+    leads: leads.sort(byPos).map(toLead),
     tasks: tasks.sort(byPos).map((t) => ({ ...ex(t), ...(t.deal_id && !t.extra?.deal ? { deal: maps.dealCode.get(t.deal_id) } : {}), id: t.code, title: t.title, due: t.due_date ?? (t.extra?.due ?? ''), owner: t.extra?.owner ?? mk(t.owner_id), done: t.done, created: ms(t.created_at), ...(t.created_by_workflow ? { auto: t.created_by_workflow } : {}) })),
     intake: intake.sort(byPos).map((i) => ({ ...ex(i), id: i.code, from: i.from_name, email: i.from_email, subject: i.subject, kind: i.kind, files: i.file_names, docKey: i.doc_key ?? '', status: i.status, received: ms(i.received_at), body: i.body })),
     convos: convos.sort(byPos).map((c) => ({ ...ex(c), id: c.code, name: c.name, phone: c.phone })),
@@ -435,6 +442,8 @@ function eachLink(S: Obj, f: (code: string) => string) {
   for (const f1 of S.listFiles || []) for (const r of f1.recs || []) at(r, 'lead');
 }
 export type Moved = { from: string; to: string };
+/** What came of getting the newest copy of a record. 'failed': too slow or no connection. 'deleted': sure. 'away': deleted, or no access any more. */
+export type Newest = { state: 'ok' | 'failed' | 'deleted' | 'away'; changed?: boolean };
 const TRIES = 20;
 
 // Saves running at the same time, records per request, and how often a change is merged again when others keep changing the record
@@ -851,10 +860,120 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
     return { errors, notes, writes };
   }
 
+  // ---------- the newest copy of one deal or lead ----------
+  let runs = 0, asks = 0;
+  const latestAsk = new Map<string, number>();   // database id -> the read its data came from, so a slower, older answer never comes last
+  const LINES = [['submissions', 'subs'], ['offers', 'offers'], ['fundings', 'fundings']] as const;
+  type Rows = Record<string, Obj[]>;   // table -> the rows of one deal, or of one lead
+
+  /** Gets the newest copy of one record and puts it into the same object on this page. Changes made here and not saved yet stay.
+   *  Answers within `wait` ms; an answer that comes later is not used. null: not in the database yet, so there is nothing to get. */
+  function refresh(S: Obj, table: 'deals' | 'leads', code: string, wait = 2000): Promise<Newest> | null {
+    const rec = (S[table] || []).find((x: Obj) => x.id === now(code)), id = rec && (table === 'deals' ? maps.deal : maps.lead).get(rec.id);
+    if (!id) return null;
+    let late = false, end: ReturnType<typeof setTimeout>;
+    const over = new Promise<Newest>((ok) => { end = setTimeout(() => { late = true; ok({ state: 'failed' }); }, wait); });
+    return Promise.race([getNewest(table, rec, id, () => late).catch((): Newest => ({ state: 'failed' })), over]).finally(() => clearTimeout(end));
+  }
+
+  async function getNewest(table: 'deals' | 'leads', rec: Obj, id: string, late: () => boolean): Promise<Newest> {
+    const read = async (t: string, col: string) => { const { data, error } = await ask(ctx.sb.from(t).select('*').eq('workspace_id', ctx.ws).eq(col, id)); if (error) throw new Error(error.message); return data; };
+    const here = () => JSON.stringify({ ...rec, act: 0 });
+    for (;;) {
+      while (running && !late()) await new Promise((r) => setTimeout(r, 20));   // a save on its way first arrives
+      if (late()) return { state: 'failed' };
+      const n = ++asks, before = here(), at = runs;
+      const [main, submissions = [], offers = [], documents = [], fundings = []] = await Promise.all([read(table, 'id'), ...(table === 'deals' ? [read('submissions', 'deal_id'), read('offers', 'deal_id'), read('documents', 'deal_id'), read(canMoney(ctx) ? 'fundings' : 'fundings_team', 'deal_id')] : [])]);
+      if (!main.length) {
+        const sure = await seesAll(table, { errors: [], notes: [] }) && !(await read(table, 'id')).length;
+        if (late()) return { state: 'failed' };
+        if (!sure) return { state: 'away' };   // not marked as gone: if access comes back, everything works again
+        gone.add(id); gone.add(`${table}|${rec.id}`);
+        return { state: 'deleted' };
+      }
+      if (late()) return { state: 'failed' };
+      if (running || runs !== at || here() !== before) continue;   // saved or changed here while the answer was on its way: it may be old already
+      if ((latestAsk.get(id) || 0) > n) return { state: 'ok' };
+      latestAsk.set(id, n);
+      return { state: 'ok', changed: takeIn(table, rec, id, table === 'deals' ? { deals: main, submissions, offers, documents, fundings } : { leads: main }) };
+    }
+  }
+
+  /** Puts the newest rows into the record. `base` is what this page loaded or saved last: what differs from it here was changed here and stays. */
+  function takeIn(table: 'deals' | 'leads', rec: Obj, id: string, got: Rows): boolean {
+    const { toDeal, toLead } = records(maps), code: string = rec.id, tables = Object.keys(got);
+    const toRecord = (r: Rows) => (table === 'deals' ? toDeal(r.deals[0] || {}, r.documents, r.submissions, r.offers, r.fundings) : toLead(r.leads[0] || {}));
+    const rowsFor = (x: Obj): Rows => Object.fromEntries(tables.map((t) => [t, rowsOf(SPECS.find((s) => s.table === t)!, { [table]: [x] })]));
+    const tag = (t: string, r: Obj) => `${t}|${t === 'documents' ? `${code}:${r.doc_key}` : r.code}`;
+
+    // lines of a lender that was added after this page opened wait for a reload: saved from here they would lose their lender
+    const hold = new Set<string>();
+    for (const t of ['submissions', 'offers']) if (got[t]) got[t] = got[t].filter((r) => r.code && !(r.lender_id && !maps.lenderCode.has(r.lender_id) && hold.add(tag(t, r))));
+    for (const t of tables) for (const r of got[t]) if (!maps.pos.has(tag(t, r))) maps.pos.set(tag(t, r), r.extra?.pos ?? 0);
+
+    const was: Rows = Object.fromEntries(tables.map((t) => [t, [...(snap.get(t) || [])].filter(([k, j]) => (t === table ? k === code : t === 'documents' ? k.startsWith(code + ':') : j.includes(id))).map(([, j]) => JSON.parse(j)).filter((r) => t === table || r.deal_id === id)]));
+    const base = toRecord(was), mine = toRecord(rowsFor(rec)), newest = toRecord(got), next = rowsFor(newest);
+    let changed = false;
+    const put = (o: Obj, k: string, from: Obj) => { if (same(o[k], from[k])) return; if (k in from) o[k] = from[k]; else delete o[k]; changed = true; };
+    const changedHere = (known: boolean, b: any, m: any) => (known ? !same(b, m) : !empty(m));
+    const merge = (o: Obj, b: Obj, m: Obj, n: Obj, known: boolean, skip: string[] = []) => { for (const k of keysOf(b, m, n)) if (!skip.includes(k) && !changedHere(known, b[k], m[k])) put(o, k, n); };
+
+    const known = was[table].length > 0;
+    merge(rec, base, mine, newest, known, ['id', 'contact', 'fin', 'docs', 'files', 'blobs', 'subs', 'offers', 'funding', 'fundings', 'act']);
+    const stays = new Set<string>();   // changed here, deleted by someone else: saving it tells so
+    if (table === 'deals') {
+      for (const k of ['contact', 'fin']) merge(rec[k] ||= {}, base[k], mine[k], newest[k], known);
+      for (const k of ['docs', 'files']) rec[k] ||= {};
+      for (const k of keysOf(base.docs, base.files, mine.docs, mine.files, newest.docs, newest.files)) {
+        const own = (f: string) => changedHere(k in base.docs || k in base.files, base[f]?.[k], mine[f]?.[k]);
+        if (!own('docs')) put(rec.docs, k, newest.docs);
+        if (own('files') || own('blobs')) continue;   // the name and the file belong together
+        put(rec.files, k, newest.files);
+        const o = rec.blobs?.[k], n = newest.blobs?.[k];
+        if (!n) { if (o) { delete rec.blobs[k]; changed = true; } continue; }
+        if (o?.id === n.id && (o.ai || n.ai)) n.ai = { ...o.ai, ...n.ai };
+        for (const x of keysOf(o, n)) put((rec.blobs ||= {})[k] ||= {}, x, n);
+      }
+      if (!rec.fundings?.length) rec.fundings = rec.funding ? [rec.funding] : [];   // older code may have set only d.funding
+      for (const [t, name] of LINES) {
+        const free = t === 'fundings' && !isGlobal(ctx);   // never saved from here, so nothing of it can be waiting
+        const key = (x: Obj): string => x.id || (t === 'fundings' ? code : JSON.stringify(plain(x))), by = (list: Obj[]) => new Map(list.map((x) => [key(x), x]));
+        const live: Obj[] = (rec[name] ||= []), b = by(base[name]), m = by(mine[name]), n = by(newest[name]);
+        for (const [k, x] of n) {
+          const o = live.find((y) => key(y) === k);
+          if (o) { if (free) { for (const f of keysOf(m.get(k)!, x)) put(o, f, x); } else merge(o, b.get(k) || {}, m.get(k) || {}, x, b.has(k), ['id']); continue; }
+          if (b.has(k) && !free) continue;   // deleted here, not saved yet
+          const at = live.findIndex((y) => maps.pos.get(`${t}|${key(y)}`)! > maps.pos.get(`${t}|${k}`)!);
+          live.splice(at < 0 ? live.length : at, 0, x); changed = true;
+        }
+        for (const o of [...live]) {
+          const k = key(o);
+          if (n.has(k) || hold.has(`${t}|${k}`)) continue;
+          if (!free && (!b.has(k) || !same(b.get(k), m.get(k)))) { stays.add(`${t}|${k}`); continue; }
+          live.splice(live.indexOf(o), 1); changed = true;
+        }
+      }
+      rec.fundings.sort((x: Obj, y: Obj) => x.date - y.date);
+      const last = rec.fundings[rec.fundings.length - 1] || null;
+      if ((rec.funding || null) !== last) { rec.funding = last; changed = true; }
+    }
+
+    // from now on this page compares with the newest rows, so they are never saved as if they were changed here
+    for (const t of tables) {
+      const m = snap.get(t) || new Map<string, string>(), spec = SPECS.find((s) => s.table === t)!;
+      snap.set(t, m);
+      for (const r of was[t]) { const k = rowKey(spec, r), x = `${t}|${k}`; if (!stays.has(x) && !hold.has(x)) { m.delete(k); maps.row.delete(x); } }
+      for (const r of next[t]) m.set(rowKey(spec, r), JSON.stringify(r));
+      for (const r of got[t]) { maps.row.set(tag(t, r), r.id); gone.delete(tag(t, r)); }
+    }
+    gone.delete(id);
+    return changed;
+  }
+
   async function run() {
     timer = null; // the 400 ms wait is over (left set, busy() stayed true forever and every page exit warned "Changes may not be saved")
     if (running || !pending) return;
-    running = true;
+    running = true; runs++;
     if (retry) { clearTimeout(retry); retry = null; }
     const S = pending; pending = null;
     let again = true;
@@ -878,7 +997,7 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
   }
 
   return {
-    prime, now, saved,
+    prime, now, saved, refresh,
     // called on every save(); batches quick bursts of changes
     persist(S: Obj) {
       try { if (S?.settings?.theme) localStorage.setItem(THEME_KEY, S.settings.theme); } catch { /* ignore */ }
