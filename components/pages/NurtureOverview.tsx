@@ -70,7 +70,7 @@ export function NurtureOverview() {
   }, []);
   return (
     <main className="view">
-      <PageHead crumb="Nurture Sequence" title="Nurture Sequence" sub="Nothing is sent before Approve." />
+      <PageHead crumb="Nurture Sequence" title="Nurture Sequence" sub="Email Workflows send nothing before you press Approve. Stage emails are different: they start by themselves when sequence emails are ON." />
       {err ? <div className="alert warn" role="alert"><span>{err}</span></div> : null}
       {isGlobal(session) ? <SequenceSwitch /> : null}
       {data?.missingEmail?.length > 0 && (

@@ -5,6 +5,11 @@
 type Found = { id: string; threadId?: string } | null;
 export const STUCK_MS = 10 * 60_000;
 
+// Why the sender stopped someone (status "stopped", the reason in next_action). The database does not allow "failed" for these people.
+export const NO_EMAIL = 'No email address: add the email address', REFUSED = 'Gmail refused';
+/** Finds them for the count in Settings; people stopped by hand or by their reply have another reason. */
+export const STOPPED_BY_SENDER = `next_action.like.${REFUSED}*,next_action.like.No email address*`;
+
 /**
  * Nurture merchants left with sending_step set for 15+ minutes (the job stopped during or right after the send):
  * found in Gmail Sent → saved like a normal send (afterSend, from the sender), so they go on with the next email;
@@ -27,7 +32,7 @@ export async function recoverSending(sb: any, ws: string, token: string, afterSe
     };
     try {
       if (!m.email) {
-        await sb.from('nurture_merchants').update({ sending_step: null, status: 'failed', next_action: 'No email address', next_send_at: null }).eq('id', m.id);
+        await save({ sending_step: null, next_send_at: null, ...(m.status === 'active' ? { status: 'stopped', next_action: NO_EMAIL } : {}) });
         continue;
       }
       const ex = { ...(m.extra || {}) }, subject = ex._sending_subject || '';

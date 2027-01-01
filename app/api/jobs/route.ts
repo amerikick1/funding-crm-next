@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { fail, HttpError, ownerContext } from '@/lib/google/server';
 import { queueClient } from '@/lib/jobs/queue';
+import { STOPPED_BY_SENDER } from '@/lib/jobs/recover';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,10 +29,12 @@ export async function GET() {
       }
       return out;
     };
+    // the sender stopped them: Gmail refused 3 times, or no email address
+    const { count: stopped } = await (sb as any).from('nurture_merchants').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('status', 'stopped').or(STOPPED_BY_SENDER);
     return Response.json({
       gmail: row('gmail'),
       jotform: row('jotform'),
-      nurture: await tally('nurture_merchants', { done: ['completed', 'no_response'], waiting: ['active'], failed: ['failed'] }),
+      nurture: { ...await tally('nurture_merchants', { done: ['completed', 'no_response'], waiting: ['active'] }), failed: stopped || 0 },
       stips: await tally('stip_requests', { done: ['replied', 'closed'], waiting: ['open', 'drafting'] }),
       sheets: ((sheets || []) as any[]).map((s) => ({ sheet: s.sheet_name, last: s.last_import_at, updated: s.last_result?.updated ?? 0, created: s.last_result?.created ?? 0, errors: s.last_result?.errorCount ?? 0 })),
       failedList: failedList || [],

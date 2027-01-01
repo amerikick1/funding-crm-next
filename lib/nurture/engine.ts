@@ -9,7 +9,7 @@ import { getMails, listIds } from '@/lib/google/jotform';
 import { readNurtureSheet, type SheetMerchant } from './sheet';
 import { STMT_STEPS, hasApplication, importStatements, statementsArrived, writeStatements } from './statements';
 import { addDays, isWeekend, statementSchedule } from './schedule';
-import { recoverSending } from '@/lib/jobs/recover';
+import { NO_EMAIL, REFUSED, recoverSending } from '@/lib/jobs/recover';
 import { RENEW_STEPS, renewalStop } from '@/lib/crm/renewalSequence';
 import { writeRenewal } from './renewal';
 import { STAGE_KEYS, enrollStages, isStageSeq, stageEmails, stageSchedule, stageSeq, stageStop } from './stages';
@@ -330,7 +330,7 @@ async function sendingOn(sb: Sb, ws: string, errors: string[]): Promise<boolean>
 
 export async function sendDue(sb: Sb, ws: string, token: string, from: string, stopAt = Date.now() + 240_000) {
   const res = { sent: 0, skipped: 0, errors: [] as string[], recovered: null as unknown };
-  try { res.recovered = await recoverSending(sb, ws, token, afterSend, RECOVER_MS); } catch (e) { res.errors.push('recover: ' + (e as Error).message); }
+  try { const r = await recoverSending(sb, ws, token, afterSend, RECOVER_MS); res.recovered = r; res.errors.push(...r.errors); } catch (e) { res.errors.push('recover: ' + (e as Error).message); }
   if (!(await sendingOn(sb, ws, res.errors))) return res; // people who are due keep their place
 
   const due = must(await sb.from('nurture_merchants').select('*').eq('workspace_id', ws).eq('status', 'active')
@@ -340,10 +340,16 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     if (stopAt - Date.now() < 20_000) break;
     if (m.excluded_reason) { res.skipped++; continue; }
 
+    // every save of this person: when the database refuses it, it is in the errors
+    const save = async (values: any) => {
+      const { error } = await sb.from('nurture_merchants').update(values).eq('id', m.id);
+      if (error) res.errors.push(`${m.business}: could not be saved: ${error.message}`);
+    };
     const stopMerchant = async (why: string, status = 'completed') => {
-      await sb.from('nurture_merchants').update({ status, next_action: why, next_send_at: null }).eq('id', m.id);
+      await save({ status, next_action: why, next_send_at: null });
       res.skipped++;
     };
+    if (!m.email) { await stopMerchant(NO_EMAIL, 'stopped'); continue; }
 
     if (m.sequence === 'statements') {
       if (isWeekend(Date.now())) { res.skipped++; continue; }
@@ -410,7 +416,7 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     let wait = Infinity;
     try { wait = await mustWaitUntil(sb, ws, m, step); } catch (err) { res.errors.push(`${m.business}: not sent, could not check their last email: ${(err as Error).message}`); }
     if (wait) {
-      await sb.from('nurture_merchants').update({ sending_step: null, extra: m.extra || {} }).eq('id', m.id);
+      await save({ sending_step: null, extra: m.extra || {} });
       await postpone(wait);
       continue;
     }
@@ -425,22 +431,20 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
         res.errors.push(`${m.business}: not sure email ${step} was sent (${err.message}). Gmail Sent is checked before it is sent again.`);
         continue;
       }
-      const tries = (+(m.extra?.tries?.[`s${step}`]) || 0) + 1;
-      if (tries < 3) {
-        const ex = { ...(m.extra || {}), tries: { ...(m.extra?.tries || {}), [`s${step}`]: tries } };
-        delete ex._sending_subject;
-        await sb.from('nurture_merchants').update({ sending_step: null, extra: ex }).eq('id', m.id);
-      } else {
-        const ex = { ...(m.extra || {}) };
-        delete ex._sending_subject;
-        await sb.from('nurture_merchants').update({ sending_step: null, status: 'failed', next_action: err.message, next_send_at: null, extra: ex }).eq('id', m.id);
-      }
+      // 401, 403, 429: our whole Gmail account is refused (login, permission, daily limit), not this person. They keep their place and no try is counted.
+      const account = [401, 403, 429].includes(err.status);
+      const tries = (+(m.extra?.tries?.[`s${step}`]) || 0) + (account ? 0 : 1);
+      const ex = { ...(m.extra || {}) };
+      delete ex._sending_subject;
+      if (account || tries < 3) await save({ sending_step: null, extra: account ? ex : { ...ex, tries: { ...(ex.tries || {}), [`s${step}`]: tries } } });
+      else await save({ sending_step: null, status: 'stopped', next_send_at: null, extra: ex,
+        next_action: /\b(to header|recipient|address)\b/i.test(err.message) ? `${REFUSED} this address: check the email address` : `${REFUSED} this email 3 times: ${err.message}` });
       res.errors.push(`${m.business}: ${err.message}`);
       continue;
     }
 
     const at = new Date().toISOString();
-    await sb.from('nurture_merchants').update(afterSend(m, step, at, sent.threadId)).eq('id', m.id);
+    await save(afterSend(m, step, at, sent.threadId));
 
     await sb.from('nurture_events').upsert({
       workspace_id: ws, merchant_id: m.id, gmail_message_id: sent.id, gmail_thread_id: sent.threadId, direction: 'out',

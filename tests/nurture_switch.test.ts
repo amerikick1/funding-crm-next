@@ -13,6 +13,7 @@ const FAKE: Record<string, string> = {
   'server-only': '',
   '@/lib/google/server': 'const no = async () => { throw new Error("not in tests"); }; export const accessToken = async () => ({ token: "t", row: globalThis.googleRow }), ownerContext = async () => { if (!globalThis.who) throw new HttpError(401, "Please log in again."); return globalThis.who; }, requireReady = async () => {}, fail = (e) => Response.json({ error: e.message }, { status: e.status || 500 }); export const SCOPES = no, WORKSPACE_MAILBOX = no, authUrl = no, checkConnections = no, decrypt = no, encrypt = no, exchangeCode = no, globalContext = no, google = no, googleConfig = no, spreadsheetId = no, workspaceToken = no; export class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }',
   '@/lib/google/background': 'export const adminClient = () => null;',
+  '@/lib/jobs/queue': 'export const queueClient = () => ({ rpc: async () => ({ data: [], error: null }), from: (t) => globalThis.who.sb.from(t) });',
   '@/lib/claude/server': 'export const askJson = async () => ({ category: "Interested", summary: "They want to talk" });',
   '@/lib/alerts/errors': 'export const watched = (sb, ws, what, job) => job(); export const tellErrors = async () => false; export const esc = String; export const dealLink = String;',
 };
@@ -34,6 +35,8 @@ type Rows = Record<string, any[]>;
 let saves = 0;
 /** Like the trigger in the real database: every save of a person moves updated_at. The digits after the ms keep two saves apart. */
 const touched = () => new Date().toISOString().slice(0, -1) + String(++saves % 1000).padStart(3, '0') + 'Z';
+/** The statuses the real database allows (nurture_merchants_status_check). Any other save is refused, as there. */
+const ALLOWED = ['not_started', 'drafts_ready', 'active', 'replied', 'interested', 'negotiating', 'ready', 'follow_up', 'paused', 'no_response', 'completed', 'stopped', 'opted_out', 'excluded'];
 /** A small in-memory stand-in for the Supabase client: only the calls the engine makes. */
 function database(rows: Rows, settingsError?: () => string | null) {
   const from = (table: string) => {
@@ -43,6 +46,7 @@ function database(rows: Rows, settingsError?: () => string | null) {
       const broken = table === 'nurture_settings' && act === 'select' && settingsError?.();
       if (broken) return { data: null, error: { message: broken } };
       const all = (rows[table] ||= []);
+      if (table === 'nurture_merchants' && act !== 'select' && values.status !== undefined && !ALLOWED.includes(values.status)) return { data: null, error: { message: 'new row for relation "nurture_merchants" violates check constraint "nurture_merchants_status_check"' } };
       if (act === 'insert') { all.push({ ...values }); return { data: [values], error: null }; }
       if (act === 'upsert') {
         const old = all.find((r) => conflict.split(',').every((k) => r[k] === values[k]));
@@ -53,7 +57,7 @@ function database(rows: Rows, settingsError?: () => string | null) {
       if (by) found.sort((a, b) => (a[by] < b[by] ? -1 : a[by] > b[by] ? 1 : 0) * (down ? -1 : 1));
       const hit = act === 'select' ? found.slice(skip, skip + max) : found;
       if (act === 'update') hit.forEach((r) => Object.assign(r, values, table === 'nurture_merchants' ? { updated_at: touched() } : {}));
-      return { data: structuredClone(hit), error: null };
+      return { data: structuredClone(hit), count: found.length, error: null };
     };
     const one = async () => { const r = run(); return { ...r, data: r.data?.[0] ?? null }; };
     const add = (t: (r: any) => boolean) => { tests.push(t); return q; };
@@ -61,7 +65,8 @@ function database(rows: Rows, settingsError?: () => string | null) {
       select: () => q, order: (k: string, o?: any) => { by = k; down = o?.ascending === false; return q; }, range: (a: number, b: number) => { skip = a; max = Math.min(1000, b - a + 1); return q; }, limit: (n: number) => { max = n; return q; },
       insert: (v: any) => { act = 'insert'; values = v; return q; }, update: (v: any) => { act = 'update'; values = v; return q; },
       upsert: (v: any, o?: any) => { act = 'upsert'; values = v; conflict = o?.onConflict || conflict; return q; },
-      eq: (k: string, v: any) => add((r) => r[k] === v), in: (k: string, v: any[]) => add((r) => v.includes(r[k])),
+      or: (q2: string) => add((r) => q2.split(',').some((x) => { const [, k, v] = x.match(/^(\w+)\.like\.(.*)\*$/)!; return String(r[k] || '').startsWith(v); })),
+      neq: (k: string, v: any) => add((r) => r[k] !== v), eq: (k: string, v: any) => add((r) => r[k] === v), in: (k: string, v: any[]) => add((r) => v.includes(r[k])),
       is: (k: string, v: any) => add((r) => (r[k] ?? null) === v), not: (k: string, _op: string, v: any) => add((r) => (r[k] ?? null) !== v),
       lt: (k: string, v: any) => add((r) => r[k] != null && r[k] < v), lte: (k: string, v: any) => add((r) => r[k] != null && r[k] <= v),
       maybeSingle: one, single: one, then: (ok: any, no: any) => Promise.resolve().then(run).then(ok, no),
@@ -360,6 +365,7 @@ class Gmail {
   sent: Letter[] = []; inbox: any[] = []; db!: any; rows: Rows;
   die = false; dead = false;       // die: the job stops right after the email left
   send: 'ok' | 'timeout, sent' | 'timeout, not sent' | 'error 500, sent' | 'refused' = 'ok';
+  refusal: [number, string] = [400, 'Invalid To header']; // what Gmail says when it refuses
   search: 'ok' | 'error' | 'timeout' | 'broken' = 'ok';
   hidden = false;                  // Gmail does not show new emails yet
   slow: (() => Promise<void>) | null = null;
@@ -372,7 +378,7 @@ class Gmail {
     const u = new URL(String(url)), path = u.pathname.replace('/gmail/v1/users/me/', '');
     assert.equal(u.hostname, 'gmail.googleapis.com');
     if (init.method === 'POST') {
-      if (this.send === 'refused') return Response.json({ error: { message: 'Daily limit' } }, { status: 429 });
+      if (this.send === 'refused') return Response.json({ error: { message: this.refusal[1] } }, { status: this.refusal[0] });
       if (this.send !== 'timeout, not sent') {
         const raw = Buffer.from(JSON.parse(String(init.body)).raw, 'base64url').toString();
         this.sent.push({ to: raw.match(/^To: (.*)$/m)![1].trim(), subject: Buffer.from(raw.match(/^Subject: =\?UTF-8\?B\?(.*)\?=/m)![1], 'base64').toString(), at: Date.now() });
@@ -536,12 +542,71 @@ for (const how of ['timeout, sent', 'error 500, sent', 'timeout, not sent'] as c
   assert.ok(g.m.next_send_at);
 }));
 
-test('Gmail clearly refuses: tried 3 times, then failed, as before', () => pretend([starting('stage_docs')], async (g) => {
-  g.send = 'refused';
-  for (const min of [0, 5]) { await g.run(MONDAY + min * MIN); assert.equal(g.m.status, 'active'); assert.equal(g.m.sending_step, null); }
-  await g.run(MONDAY + 10 * MIN);
-  assert.equal(g.m.status, 'failed');
+// Gmail clearly refuses, or there is no address: stopped with the reason, never tried again by itself
+for (const [how, refusal, why] of [['the address', [400, 'Invalid To header'], /^Gmail refused this address: check the email address$/], ['the email', [413, 'Message too large'], /^Gmail refused this email 3 times: .*Message too large/]] as [string, [number, string], RegExp][])
+  test(`Gmail refuses ${how} 3 times: stopped with the reason, and never tried again`, () => pretend([starting('stage_docs')], async (g) => {
+    g.send = 'refused'; g.refusal = refusal;
+    for (const min of [0, 5]) { await g.run(MONDAY + min * MIN); assert.equal(g.m.status, 'active'); assert.equal(g.m.sending_step, null); }
+    const r = await g.run(MONDAY + 10 * MIN);
+    assert.equal(r!.errors.length, 1);
+    assert.deepEqual([g.m.status, g.m.sending_step, g.m.next_send_at], ['stopped', null, null]);
+    assert.match(g.m.next_action, why);
+    g.send = 'ok';
+    for (let t = MONDAY + 15 * MIN; t < MONDAY + 3 * DAY; t += 2 * HOUR) await g.run(t);
+    assert.equal(g.sent.length, 0);
+  }));
+
+for (const refusal of [[429, 'User-rate limit exceeded'], [403, 'Daily sending limit exceeded'], [401, 'Invalid Credentials']] as [number, string][])
+  test(`the whole Gmail account is refused (${refusal[0]}): nobody is stopped, and they go on when it works again`, () => pretend([starting('stage_docs'), { ...starting('stage_docs'), id: 'm2', email: 'sam2@lender.test' }], async (g) => {
+    g.send = 'refused'; g.refusal = refusal;
+    for (let min = 0; min < 60; min += 5) {
+      const r = await g.run(MONDAY + min * MIN);
+      assert.equal(r!.errors.length, 2);
+      assert.ok(g.rows.nurture_merchants.every((m) => m.status === 'active' && m.sending_step === null && m.next_send_at));
+    }
+    g.send = 'ok'; await g.run(MONDAY + 60 * MIN); await g.run(MONDAY + 65 * MIN);
+    assert.deepEqual(g.sent.map((x) => x.to).sort(), ['sam1@lender.test', 'sam2@lender.test']);
+  }));
+
+for (const locked of [false, true]) test(`no email address${locked ? ', while locked' : ''}: stopped with the reason, nothing is sent`, () => pretend([starting('stage_docs', { email: '', ...(locked ? { sending_step: 1, updated_at: new Date(MONDAY - HOUR).toISOString() } : {}) })], async (g) => {
+  for (const min of [0, 20, 60, 600]) await g.run(MONDAY + min * MIN);
+  assert.deepEqual([g.m.status, g.m.sending_step, g.m.next_send_at, g.m.next_action], ['stopped', null, null, 'No email address: add the email address']);
+  assert.equal(g.sent.length, 0);
 }));
+
+test('no email address while locked, but opted out: the opt-out stays', () => pretend([starting('stage_docs', { email: '', status: 'opted_out', next_action: 'Keep this', sending_step: 1, updated_at: new Date(MONDAY - HOUR).toISOString() })], async (g) => {
+  await g.run(MONDAY);
+  assert.deepEqual([g.m.status, g.m.sending_step, g.m.next_send_at, g.m.next_action], ['opted_out', null, null, 'Keep this']);
+}));
+
+/** The database refuses every save of a person that matches. */
+const refuseSaves = (g: Gmail, when: (v: any) => boolean) => {
+  const real = g.db;
+  g.db = { from: (t: string) => { const q = real.from(t), update = q.update; if (t === 'nurture_merchants') q.update = (v: any) => { update(v); if (when(v)) q.then = (ok: any, no: any) => Promise.resolve({ data: null, error: { message: 'save refused' } }).then(ok, no); return q; }; return q; } };
+};
+const SAVES: [string, any, (g: Gmail) => void, (v: any) => boolean][] = [
+  ['the first refusal', {}, (g) => { g.send = 'refused'; }, (v) => v.sending_step === null],
+  ['stopping after 3 refusals', { extra: { tries: { s1: 2 } } }, (g) => { g.send = 'refused'; }, (v) => v.status === 'stopped'],
+  ['stopping without an address', { email: '' }, () => {}, (v) => v.status === 'stopped'],
+  ['stopping without an address while locked', { email: '', sending_step: 1, updated_at: new Date(MONDAY - HOUR).toISOString() }, () => {}, (v) => v.status === 'stopped'],
+  ['the result of a normal send', {}, () => {}, (v) => v.emails_sent === 1],
+];
+for (const [what, more, prepare, when] of SAVES) test(`a save that fails is reported: ${what}`, () => pretend([starting('stage_docs', more)], async (g) => {
+  prepare(g); refuseSaves(g, when);
+  const r = await g.run(MONDAY);
+  assert.match(r!.errors.join('\n'), /save refused/);
+}));
+
+test('a recovery that cannot read Gmail is in the errors people get to see', () => pretend([starting('stage_docs')], async (g) => {
+  await g.crash(MONDAY); g.search = 'error';
+  assert.match((await g.run(MONDAY + 20 * MIN))!.errors.join('\n'), /Gmail said: Backend error/);
+}));
+
+test('Settings: "Nurture emails, failed" counts who was stopped by a refusal or a missing address, not who was stopped by hand', async () => {
+  const jobs = await import('../app/api/jobs/route.ts'), stop = (n: number, next_action: string) => person(n, { status: 'stopped', next_action });
+  asRole('global_admin', { nurture_merchants: [stop(1, 'Gmail refused this address: check the email address'), stop(2, 'Gmail refused this email 3 times: too large'), stop(3, 'No email address: add the email address'), stop(4, 'Stopped by you'), stop(5, 'Sequence stopped'), person(6)] });
+  assert.deepEqual((await (await jobs.GET()).json()).nurture, { done: 0, waiting: 1, failed: 3 });
+});
 
 test('switch off: the record is repaired and nothing is sent; switch on: one email', () => pretend([starting('stage_docs')], async (g) => {
   await g.crash(MONDAY);
