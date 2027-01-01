@@ -70,7 +70,7 @@ export function NurtureOverview() {
   }, []);
   return (
     <main className="view">
-      <PageHead crumb="Nurture Sequence" title="Nurture Sequence" sub="Every sequence: 7 emails on workdays 1, 3, 5, 7, 9, 11 and 14. Nothing is sent before Approve." />
+      <PageHead crumb="Nurture Sequence" title="Nurture Sequence" sub="Nothing is sent before Approve." />
       {err ? <div className="alert warn" role="alert"><span>{err}</span></div> : null}
       {isGlobal(session) ? <SequenceSwitch /> : null}
       {data?.missingEmail?.length > 0 && (
@@ -99,6 +99,7 @@ export function NurtureOverview() {
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 18, fontWeight: 600 }}>{it.title}</div>
                 <div className="mute" style={{ marginTop: 4 }}>{it.sub}{st ? ` · ${st.eligible} eligible merchants` : ''}</div>
+                {data?.plans?.[it.seq] ? <div className="mute" style={{ marginTop: 2 }}>{data.plans[it.seq]}</div> : null}
                 {st ? <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
                   <span className="badge">{st.active} active</span><span className="badge">{st.sent} emails sent</span><span className="badge">{st.replies} replies</span>
                 </div> : !err ? <div className="row" style={{ gap: 6, marginTop: 8, alignItems: 'center' }}>

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { accessToken, fail, HttpError, ownerContext, requireReady } from '@/lib/google/server';
 import { adminClient } from '@/lib/google/background';
-import { activate, sendDue, control, importMerchants, stepsOf, tick, waitingPeople } from '@/lib/nurture/engine';
+import { activate, sendDue, control, importMerchants, sequencePlans, stepsOf, tick, waitingPeople } from '@/lib/nurture/engine';
 import { isGlobal } from '@/lib/crm/access';
 import { NURTURE_SHEET } from '@/lib/nurture/sheet';
 import { importStatements, SEGMENTS } from '@/lib/nurture/statements';
@@ -119,7 +119,7 @@ export async function GET(req: Request) {
       .map((d) => ({ id: d.id, code: d.code, business: d.business, contact_name: d.contact_name, stage: d.stage,
         sequence: STAGE_SEQS.find((s) => s.stages.includes(d.stage))?.name || d.stage }));
     return Response.json({ sheet: NURTURE_SHEET, segments: SEGMENTS, stageSeqs: STAGE_SEQS.map((x) => ({ key: x.key, name: x.name, steps: x.steps.length, daily: x.daily })),
-      lenderOutreach: { key: LENDER_OUTREACH_KEY, steps: LENDER_OUTREACH_STEPS.length },
+      lenderOutreach: { key: LENDER_OUTREACH_KEY, steps: LENDER_OUTREACH_STEPS.length }, plans: sequencePlans(),
       settings: st.data || { send_enabled: false }, stats, merchants, seqCounts, missingEmail, total, page, pageSize });
   } catch (e) { return fail(e); }
 }
