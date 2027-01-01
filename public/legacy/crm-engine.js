@@ -39,7 +39,9 @@ function monthLbl(ym){const[y,m]=ym.split('-').map(Number);const M=['Jan','Feb',
 const docsForBase=p=>{if(typeof S!=='undefined'&&S&&S.pdocs&&S.pdocs[p])return S.pdocs[p];const b=['app','bs1','bs2','bs3','bs4','dl','vc','stips'];return p==='Equipment Financing'?[...b,'eq']:p==='SBA Loan'?[...b,'tax','pl','ds']:(p==='Term Loan'||p==='Line of Credit')?[...b,'tax']:p==='Invoice Factoring'?[...b,'ar']:b};
 const docsFor=p=>docsForBase(p);
 function allDocKeys(d){const base=docsFor(d.product);const extra=[...new Set([...Object.keys(d.docs||{}),...Object.keys(d.files||{})])].filter(k=>/^bs\d+$/.test(k)&&!base.includes(k)).sort((a,b)=>+a.slice(2)-+b.slice(2));return[...base,...extra]}
-function nextBsSlot(d){const used=new Set([...Object.keys(d.docs||{}),...Object.keys(d.files||{})].filter(k=>/^bs\d+$/.test(k)));for(let i=1;;i++)if(!used.has('bs'+i))return 'bs'+i}
+// empty document rows are not loaded (lib/crm/sync.ts), so one of these that is missing counts as an empty one
+const LISTED_DOCS=['app','bs1','bs2','bs3','bs4','dl','vc','stips','eq','tax','pl','ds','ar'],hasDoc=(d,k)=>k in d.docs||LISTED_DOCS.includes(k);
+function nextBsSlot(d){const used=new Set([...Object.keys(d.docs||{}),...Object.keys(d.files||{})].filter(k=>/^bs\d+$/.test(k)));for(let i=5;;i++)if(!used.has('bs'+i))return 'bs'+i}
 const DEF_STAGES=[['NEW','New','open',.05],['CON','Contacted','open',.1],['APP','Application Received','open',.2],['DOC','Documents Pending','open',.25],['RDY','Ready for Matching','open',.35],['SUB','Submitted','open',.45],['REV','Lender Review','open',.5],['OFR','Offers Received','open',.7],['ONA','Offer Not Accepted','lost',0],['ACC','Offer Accepted','open',.9],['FND','Funded','won',1],['DEC','Declined','lost',0],['WDR','Withdrawn','lost',0]].map(([id,name,type,prob])=>({id,name,type,prob}));
 const SUB_ST=['Submitted','In review','Approved','Declined'];
 
@@ -464,12 +466,12 @@ function aiReview(d,r,files){const f=d.fin||{},num=v=>typeof v==='number'&&isFin
   <p class="note">Check these numbers against the statements before you save. Claude can make mistakes.</p></div>`;
   modal('✦ Claude read '+files.length+' file'+(files.length>1?'s':'')+' · '+d.business,body,v=>{const snap=dealSnap(d);Object.keys(lab).forEach(k=>d.fin[k]=+v[k]||0);
     const docs=Array.isArray(r.documents)?r.documents:[];const bs=docs.filter(x=>x.type==='bank_statement').length||(months.length?Math.min(3,months.length):0);
-    for(let i=1;i<=Math.min(Math.max(bs,months.length),99);i++){const k='bs'+i;if(k in d.docs)d.docs[k]=true;}
-    const tmap={application:'app',drivers_license:'dl',voided_check:'vc',tax_return:'tax'};docs.forEach(x=>{const k=tmap[x.type];if(k&&k in d.docs){d.docs[k]=true;if(x.file)d.files[k]=String(x.file)}});
+    for(let i=1;i<=Math.min(Math.max(bs,months.length),99);i++){const k='bs'+i;if(hasDoc(d,k))d.docs[k]=true;}
+    const tmap={application:'app',drivers_license:'dl',voided_check:'vc',tax_return:'tax'};docs.forEach(x=>{const k=tmap[x.type];if(k&&hasDoc(d,k)){d.docs[k]=true;if(x.file)d.files[k]=String(x.file)}});
     if(months.length)d.fin.confirmed=true;
     const diff=snapDiff(snap,dealSnap(d));log(d,'Underwriting','✦ Claude read '+files.map(x=>x.name).join(', ')+(diff.length?' · '+diff.length+' field'+(diff.length>1?'s':'')+' changed':''));if(diff.length)d.act[0].diff=diff;
     autoAdvance(d);dealTab='underwriting';rerender();toast('Underwriting filled in');
-    const fk={};let bi=0;files.forEach(fl=>{const m=docs.find(x=>x.file===fl.name),t=m&&m.type;let k=t==='bank_statement'?'bs'+(++bi):tmap[t];if(!k&&!m&&files.length===1)k='bs1';if(k&&k in d.docs&&!fk[k])fk[k]=fl});
+    const fk={};let bi=0;files.forEach(fl=>{const m=docs.find(x=>x.file===fl.name),t=m&&m.type;let k=t==='bank_statement'?'bs'+(++bi):tmap[t];if(!k&&!m&&files.length===1)k='bs1';if(k&&hasDoc(d,k)&&!fk[k])fk[k]=fl});
     Object.entries(fk).forEach(([k,fl])=>storeFile(d,k,fl,true))},'Save to Underwriting')}
 function dealView(id){
   const d=deal(id);if(!d)return page('<a href="#deals">Deals</a>','Deal not found',`There is no deal ${esc(id)}.`,`<a class="btn" href="#deals">Back to deals</a>`);
@@ -807,7 +809,7 @@ document.addEventListener('dragover',e=>{const z=e.target.closest&&e.target.clos
 document.addEventListener('dragleave',e=>{const z=e.target.closest&&e.target.closest('.drop');if(z)z.classList.remove('over')});
 document.addEventListener('drop',e=>{const z=e.target.closest&&e.target.closest('.drop');if(z){e.preventDefault();z.classList.remove('over');if(e.dataTransfer.files.length)intakeFiles(e.dataTransfer.files)}});
 function fileForm(i){const ds=S.deals.filter(d=>open(d)||d.id===i.deal);modal('File to a deal',FS('deal','Deal',ds.map(d=>[d.id,d.business+' ('+d.id+')']),i.deal||'','wide')+FS('docKey','Checklist item',[['','Not a checklist item'],...Object.entries(DOCS)],i.docKey||''),v=>{const d=deal(v.deal);i.deal=v.deal;i.docKey=v.docKey;completeIntake(i,d);rerender();toast('Filed to '+d.business)},'File it')}
-function completeIntake(i,d){i.status='Completed';if(d){if(i.docKey&&i.docKey in d.docs){d.docs[i.docKey]=true;d.files[i.docKey]=i.files[0];log(d,'Document',DOCS[i.docKey]+' received from Intake: '+i.files[0]);autoAdvance(d)}else log(d,'Document','Filed from Intake: '+i.subject)}}
+function completeIntake(i,d){i.status='Completed';if(d){if(i.docKey&&hasDoc(d,i.docKey)){d.docs[i.docKey]=true;d.files[i.docKey]=i.files[0];log(d,'Document',DOCS[i.docKey]+' received from Intake: '+i.files[0]);autoAdvance(d)}else log(d,'Document','Filed from Intake: '+i.subject)}}
 let ctick=null;
 function dialTick(){clearInterval(ctick);ctick=setInterval(()=>{const el=$('#ctimer');if(!el||!dial.on){clearInterval(ctick);return}const s=Math.floor((Date.now()-dial.t0)/1e3);el.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},1000)}
 const ACT2={
