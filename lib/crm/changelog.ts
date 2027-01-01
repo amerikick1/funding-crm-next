@@ -4,6 +4,13 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2027-01-01', title: 'People no longer overwrite each other\'s changes', what: [
+    'Saving sends only the fields you changed. Two people can work on the same deal, lead, task, contact, lender, submission, offer or document, and both changes stay.',
+    'If two people change the same field, the last save wins.',
+    'Adding or deleting a record no longer saves the other records in the list again. The order stays the same.',
+    'A record someone else deleted stays deleted. A message tells you once, and your other work is saved.',
+    'If one record cannot be saved, the others still are, and that one is tried again by itself.',
+  ], before: 'The whole record was saved on every change, so a screen that was open for a while could erase newer changes by a teammate.', commits: [] },
   { date: '2027-01-01', title: 'Only company emails can join, new people are Read-only', what: [
     'Only @allstatefundpros.com emails can join the CRM. Everyone else is refused, even with an invite.',
     'Everyone new starts as Read-only. A Global Admin can give them another role on the Permissions page.',

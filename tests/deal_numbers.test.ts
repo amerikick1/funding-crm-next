@@ -43,7 +43,10 @@ function client(db: Db, who: string) {
         return { data: q.single ? rows[0] : rows, error: null };
       }
       if (q.op === 'delete') { db.writes.push({ table, op: 'delete', rows: t.filter(hit) }); db.tables[table] = t.filter((r) => !hit(r)); return { data: null, error: null }; }
-      if (q.op === 'update') { t.filter(hit).forEach((r) => Object.assign(r, q.rows[0])); return { data: null, error: null }; }
+      if (q.op === 'update') {   // answers with the rows it changed; rows this person may not see are skipped
+        const out = t.filter((r) => hit(r) && sees(table, r)); out.forEach((r) => Object.assign(r, structuredClone(q.rows[0])));
+        db.writes.push({ table, op: 'update', rows: structuredClone(out) }); return { data: structuredClone(out), error: null };
+      }
       db.before?.(table, q.op, q.rows);
       // one statement: every row is written, or none
       const keys: string[] = q.op === 'upsert' ? q.conflict.split(',') : ['workspace_id', 'code'], add1: Row[] = [], change: [Row, Row][] = [];
@@ -320,7 +323,7 @@ test('editing an existing deal and lead updates the same rows; nothing is writte
   a.sync.persist(a.S); await a.saved();
   assert.equal(db.writes.length, 0);
   a.S.deals[0].business = 'First, renamed'; a.S.leads[0].notes = 'called'; a.sync.persist(a.S); await a.saved();
-  assert.deepEqual(db.writes.map((w) => [w.table, w.op, w.rows.length]), [['leads', 'upsert', 1], ['deals', 'upsert', 1]]);
+  assert.deepEqual(db.writes.map((w) => [w.table, w.op, w.rows.length]), [['leads', 'update', 1], ['deals', 'update', 1]]);
   assert.equal(row(db, 'deals', 'D-1001')!.business, 'First, renamed'); assert.equal(row(db, 'leads', 'L-2101')!.notes, 'called');
   assert.deepEqual([row(db, 'deals', 'D-1001')!.id, row(db, 'leads', 'L-2101')!.id], ids);
   assert.equal(db.lookups, 0);

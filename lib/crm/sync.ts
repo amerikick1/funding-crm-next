@@ -4,8 +4,9 @@
 //
 // The CRM's screens work on one in-memory object `S` (the original app's state). This module:
 //   load()    reads the workspace from Supabase and builds `S` in exactly the shape the app expects;
-//   persist() runs after every save(): it maps `S` to table rows, compares them with what the
-//             database already has, and writes only the rows that changed (insert/update/delete).
+//   persist() runs after every save(): it maps `S` to table rows, compares them with what this page
+//             loaded or saved last, and writes only the fields that were changed here. A record on this
+//             page can be old: someone else may have changed it since, so a whole row is never sent for it.
 // Row Level Security still applies, so an agent only loads and writes their own leads and deals.
 //
 // Each synced table has `code` (the app's own id, e.g. D-1001) and `extra` (every field of the app
@@ -123,11 +124,35 @@ export function addTimeline(S: Obj, maps: Maps, rows: Obj[]) {
 }
 
 // ---------- id maps (app id <-> database uuid) ----------
+// the column that identifies a row in the database; these three tables have no id of their own
+const idCol = (table: string) => (['pipeline_stages', 'workflows', 'integrations'].includes(table) ? 'key' : 'id');
 type Maps = { member: Map<string, string>; memberKey: Map<string, string>; lender: Map<string, string>; lenderCode: Map<string, string>;
-  deal: Map<string, string>; dealCode: Map<string, string>; lead: Map<string, string>; withAccount: Set<string> };
-const newMaps = (): Maps => ({ member: new Map(), memberKey: new Map(), lender: new Map(), lenderCode: new Map(), deal: new Map(), dealCode: new Map(), lead: new Map(), withAccount: new Set() });
+  deal: Map<string, string>; dealCode: Map<string, string>; lead: Map<string, string>; withAccount: Set<string>;
+  row: Map<string, string>;   // 'table|key' -> database id of every record that is saved from here
+  pos: Map<string, number> }; // 'table|key' -> its place in the list (extra.pos); it never changes once the record has one
+const newMaps = (): Maps => ({ row: new Map(), pos: new Map(), member: new Map(), memberKey: new Map(), lender: new Map(), lenderCode: new Map(), deal: new Map(), dealCode: new Map(), lead: new Map(), withAccount: new Set() });
 
 export type SyncCtx = { sb: Sb; ws: string; myMemberId: string; role: 'owner' | 'agent'; access: Access };
+
+// Places for the records of one list. A record keeps the place it has in the database, whatever is added or deleted around
+// it; only a new one gets a place, before, between or after its neighbours. So a new record never moves (and saves) the others.
+function places(m: Maps, table: string, keys: string[], first: number[]): number[] {
+  let at = keys.map((k) => m.pos.get(`${table}|${k}`));
+  if (at.every((x) => x === undefined)) at = [...first];   // a list nobody saved yet
+  for (let i = 0; i < at.length; i++) {
+    if (at[i] !== undefined) continue;
+    let end = i; while (end < at.length && at[end] === undefined) end++;
+    const n = end - i, before = at[i - 1], after = at[end];
+    for (let x = 1; x <= n; x++) at[i + x - 1] = before === undefined ? after! - n + x - 1 : after !== undefined ? before + (after - before) * x / (n + 1)
+      : first[0] >= 0 ? before + x   // lists counted from the end (leads, intake, ...) stay below 0: records the server adds without a place come last
+        : before < -1e-6 ? before * (1 - x / (n + 1)) : before + x * 1e-6;
+    i = end;
+  }
+  keys.forEach((k, i) => m.pos.set(`${table}|${k}`, at[i]!));
+  return at as number[];
+}
+// the lender lines or offers of a deal, also those whose lender is not in the lender list (they are kept inside the deal)
+const linePlaces = (m: Maps, table: 'submissions' | 'offers', d: Obj, list: Obj[]) => places(m, table, list.map((x, i) => x.id || `${d.id}:${table[0]}${i}`), list.map((_, i) => i));
 
 // Deal timeline: entries made in the CRM keep their saved order; emails read from Gmail (which have
 // no place in that order) are slotted in by date, newest first like the rest of the timeline.
@@ -184,6 +209,12 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
   for (const l of lenders) { maps.lender.set(l.code, l.id); maps.lenderCode.set(l.id, l.code); }
   for (const d of deals) { maps.deal.set(d.code, d.id); maps.dealCode.set(d.id, d.code); }
   for (const l of leads) maps.lead.set(l.code, l.id);
+  const known = (table: string, rows: Obj[], key: (r: Obj) => any = (r) => r.code) => { for (const r of rows) if (key(r)) { maps.row.set(`${table}|${key(r)}`, r[idCol(table)]); maps.pos.set(`${table}|${key(r)}`, r.extra?.pos ?? 0); } };
+  known('members', members, (m) => m.legacy_key || m.id); known('pipeline_stages', stages, (s) => s.key); known('workflows', workflows, (x) => x.key); known('integrations', integrations, (i) => i.key);
+  known('eligibility_rules', rules); known('webhooks', webhooks); known('phone_numbers', numbers); known('lenders', lenders); known('contacts', contacts); known('campaigns', campaigns); known('ads', ads); known('leads', leads);
+  known('deals', deals); known('submissions', subs); known('offers', offers); known('fundings', fundings); known('tasks', tasks); known('intake_items', intake); known('conversations', convos); known('automation_runs', runs);
+  known('documents', documents, (r) => maps.dealCode.has(r.deal_id) && `${maps.dealCode.get(r.deal_id)}:${r.doc_key}`);
+  for (const d of deals) for (const [table, list] of [['submissions', d.extra?.subsUnlinked], ['offers', d.extra?.offersUnlinked]] as const) for (const x of list || []) if (x.id) maps.pos.set(`${table}|${x.id}`, x.pos ?? 0);
 
   // a workspace that already holds any data counts as set up, so whoever logs in sees everything
   const initialized = !!w.initialized_at || deals.length > 0 || lenders.length > 0 || leads.length > 0 || members.length > 1;
@@ -195,10 +226,10 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
   const toFunding = (f: Obj) => ({ ...ex(f), id: f.code, lender: f.extra?.lender ?? lc(f.lender_id), amount: num(f.amount), date: ms(f.funded_at), points: num(f.points), commission: num(f.commission), paid: f.commission_paid,
     termCount: f.term_count ?? null, termUnit: f.term_unit ?? null, freq: f.payment_freq ?? null, type: f.funding_type ?? null, renewalDate: f.renewal_date ?? null,
     markedBy: f.marked_by ? mk(f.marked_by) : null, markedAt: ms(f.marked_at), rep: f.rep_id ? mk(f.rep_id) : '', repName: f.rep_name || '', psf: num(f.psf), source: f.source || 'manual' });
-  const byPos = (a: Obj, b: Obj) => (a.extra?.pos ?? 0) - (b.extra?.pos ?? 0);
+  const byPos = (a: Obj, b: Obj) => (a.extra?.pos ?? 0) - (b.extra?.pos ?? 0) || ms(a.created_at) - ms(b.created_at);   // two people can add at the same place: the older one first
   const newest = (col: string) => (a: Obj, b: Obj) => ms(b[col]) - ms(a[col]);
   const group = (rows: Obj[], key: string) => { const g = new Map<string, Obj[]>(); for (const r of rows) { const k = r[key]; if (!g.has(k)) g.set(k, []); g.get(k)!.push(r); } return g; };
-  const subsBy = group(subs, 'deal_id'), offersBy = group(offers, 'deal_id'), docsBy = group(documents, 'deal_id');
+  const subsBy = group(subs.sort(byPos), 'deal_id'), offersBy = group(offers.sort(byPos), 'deal_id'), docsBy = group(documents, 'deal_id');
   // several fundings per deal, oldest first; d.funding stays the newest one (same object) for older code
   const fundBy = new Map<string, Obj[]>();
   for (const f of [...fundings].sort((a, b) => (ms(a.funded_at) || 0) - (ms(b.funded_at) || 0))) { const l = fundBy.get(f.deal_id) || []; l.push(f); fundBy.set(f.deal_id, l); }
@@ -317,8 +348,9 @@ const SPECS: Spec[] = [
       const ct = d.contact || {}, fn = d.fin || {};
       const docAllKeys = [...DOC_KEYS, ...Object.keys(d.docs || {}).filter(isBsKey), ...Object.keys(d.files || {}).filter(isBsKey), ...Object.keys(d.blobs || {}).filter(isBsKey)];
       const docsRest = rest(d.docs || {}, docAllKeys), filesRest = rest(d.files || {}, docAllKeys), blobsRest = rest(d.blobs || {}, docAllKeys);
-      const subsUnlinked = (d.subs || []).map((s: Obj, i: number) => ({ ...s, pos: i })).filter((s: Obj) => !m.lender.has(s.lender));
-      const offersUnlinked = (d.offers || []).map((o: Obj, i: number) => ({ ...o, pos: i })).filter((o: Obj) => !m.lender.has(o.lender));
+      const sp = linePlaces(m, 'submissions', d, d.subs || []), op = linePlaces(m, 'offers', d, d.offers || []);
+      const subsUnlinked = (d.subs || []).map((s: Obj, i: number) => ({ ...s, pos: sp[i] })).filter((s: Obj) => !m.lender.has(s.lender));
+      const offersUnlinked = (d.offers || []).map((o: Obj, i: number) => ({ ...o, pos: op[i] })).filter((o: Obj) => !m.lender.has(o.lender));
       return { workspace_id: c.ws, code: d.id, business: str(d.business) || 'Deal', industry: str(d.industry), product: str(d.product) || 'MCA', amount: num(d.amount) ?? 0, use_of_funds: str(d.use),
         city: str(d.city), state: str(d.state), source: str(d.source), source_raw: str(d.sourceRaw), external_ref: str(d.ref), stage: d.stage || 'NEW', owner_id: m.member.get(d.owner) ?? null, agent_name: str(d.agent),
         contact_name: str(ct.name), contact_title: str(ct.title), contact_phone: str(ct.phone), contact_email: str(ct.email),
@@ -331,11 +363,11 @@ const SPECS: Spec[] = [
     }),
     returning: (rows, m) => rows.forEach((r) => { m.deal.set(r.code, r.id); m.dealCode.set(r.id, r.code); }) },
   { table: 'submissions', conflict: 'workspace_id,code', key: 'code',
-    rows: (S, m, c) => (S.deals || []).flatMap((d: Obj) => (d.subs || []).map((s: Obj, pos: number) => [d, s, pos] as const)).filter(([d, s]: any) => m.deal.has(d.id) && m.lender.has(s.lender))
-      .map(([d, s, pos]: any) => ({ workspace_id: c.ws, code: s.id || `${d.id}:s${pos}`, deal_id: m.deal.get(d.id), lender_id: m.lender.get(s.lender), status: s.status || 'Submitted', note: str(s.note), sheet_row: int(s.sheetRow), submitted_at: iso(s.date) ?? undefined, extra: { ...rest(s, ['id', 'lender', 'status', 'note', 'sheetRow', 'date']), pos } })) },
+    rows: (S, m, c) => (S.deals || []).flatMap((d: Obj) => { const at = linePlaces(m, 'submissions', d, d.subs || []); return (d.subs || []).map((s: Obj, i: number) => [d, s, i, at[i]] as const); }).filter(([d, s]: any) => m.deal.has(d.id) && m.lender.has(s.lender))
+      .map(([d, s, i, pos]: any) => ({ workspace_id: c.ws, code: s.id || `${d.id}:s${i}`, deal_id: m.deal.get(d.id), lender_id: m.lender.get(s.lender), status: s.status || 'Submitted', note: str(s.note), sheet_row: int(s.sheetRow), submitted_at: iso(s.date) ?? undefined, extra: { ...rest(s, ['id', 'lender', 'status', 'note', 'sheetRow', 'date']), pos } })) },
   { table: 'offers', conflict: 'workspace_id,code', key: 'code',
-    rows: (S, m, c) => (S.deals || []).flatMap((d: Obj) => (d.offers || []).map((o: Obj, pos: number) => [d, o, pos] as const)).filter(([d, o]: any) => m.deal.has(d.id) && m.lender.has(o.lender))
-      .map(([d, o, pos]: any) => ({ workspace_id: c.ws, code: o.id || `${d.id}:o${pos}`, deal_id: m.deal.get(d.id), lender_id: m.lender.get(o.lender), amount: num(o.amount) ?? 0, factor: num(o.factor), term: num(o.term), frequency: o.freq ?? null, points: num(o.points) ?? 0, status: o.status || 'Pending', offered_at: iso(o.date) ?? undefined, extra: { ...rest(o, ['id', 'lender', 'amount', 'factor', 'term', 'freq', 'points', 'status', 'date']), pos } })) },
+    rows: (S, m, c) => (S.deals || []).flatMap((d: Obj) => { const at = linePlaces(m, 'offers', d, d.offers || []); return (d.offers || []).map((o: Obj, i: number) => [d, o, i, at[i]] as const); }).filter(([d, o]: any) => m.deal.has(d.id) && m.lender.has(o.lender))
+      .map(([d, o, i, pos]: any) => ({ workspace_id: c.ws, code: o.id || `${d.id}:o${i}`, deal_id: m.deal.get(d.id), lender_id: m.lender.get(o.lender), amount: num(o.amount) ?? 0, factor: num(o.factor), term: num(o.term), frequency: o.freq ?? null, points: num(o.points) ?? 0, status: o.status || 'Pending', offered_at: iso(o.date) ?? undefined, extra: { ...rest(o, ['id', 'lender', 'amount', 'factor', 'term', 'freq', 'points', 'status', 'date']), pos } })) },
   // one row per funding (a deal can have several). Columns written only by the server (term, rep, source, match key...) are left alone.
   { table: 'fundings', conflict: 'workspace_id,code', key: 'code',
     rows: (S, m, c) => (S.deals || []).filter((d: Obj) => m.deal.has(d.id)).flatMap((d: Obj) => (d.fundings?.length ? d.fundings : d.funding ? [d.funding] : []).map((f: Obj) => ({
@@ -405,21 +437,99 @@ function eachLink(S: Obj, f: (code: string) => string) {
 export type Moved = { from: string; to: string };
 const TRIES = 20;
 
+// Saves running at the same time, records per request, and how often a change is merged again when others keep changing the record
+export const SAVES_AT_ONCE = 8;
+const PART = 100, MERGES = 5;
+// A failed save is tried again after this many seconds, and at every next save
+const AGAIN = [5, 15, 30, 60, 120];
+const parts = <T>(list: T[], n: number) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+async function lanes(jobs: (() => Promise<void>)[]) { const left = [...jobs]; await Promise.all(Array.from({ length: SAVES_AT_ONCE }, async () => { for (let job = left.shift(); job; job = left.shift()) await job(); })); }
+
+type Failure = { code?: string; message: string };
+/** The database refused a record (bad value, broken rule, not allowed), as opposed to a connection problem. */
+const refused = (e: Failure) => /^(22|23|42501|P0)/.test(String(e.code || ''));
+const ask = async (q: PromiseLike<{ data: any; error: any }>): Promise<{ data: Obj[]; error: Failure | null }> => { try { const { data, error } = await q; return { data: data || [], error }; } catch (e: any) { return { data: [], error: { message: e?.message || String(e) } }; } };
+/** Sends a list in one request. If the database refuses it, the list is halved until the bad records are alone, so the others are still saved. */
+async function send<T>(list: T[], one: (part: T[]) => Promise<Failure | null>, bad: (x: T, e: Failure) => void, left = { n: 200 }): Promise<void> {
+  if (!list.length) return;
+  const error = await one(list), half = list.length >> 1;
+  if (!error) return;
+  if (half && refused(error) && left.n > 0) { left.n -= 2; await send(list.slice(0, half), one, bad, left); await send(list.slice(half), one, bad, left); } else for (const x of list) bad(x, error);
+}
+
+// ---------- which fields were changed on this page ----------
+// Fields are named by column, those inside `extra` as 'extra.name'. These belong together and are saved together:
+const TOGETHER: Record<string, string[][]> = {
+  documents: [['file_name', 'storage_path', 'mime_type', 'size_bytes']],
+  tasks: [['done', 'extra.status'], ['deal_id', 'lead_id', 'extra.deal']],
+  conversations: [['deal_id', 'lead_id', 'extra.deal']], intake_items: [['deal_id', 'extra.deal']],
+};
+const NESTED = ['contactRest', 'finRest', 'docsRest', 'filesRest', 'blobsRest'];   // compared one level deeper
+const plain = (v: any): any => (Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, plain(v[k])])) : v);
+const same = (a: any, b: any) => a === b || JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+const empty = (v: any) => v === null || v === undefined || v === '' || v === 0 || v === false || (typeof v === 'object' && !Object.keys(v).length);
+const keysOf = (...o: Obj[]) => [...new Set(o.flatMap((x) => Object.keys(x || {})))];
+/** `base` is what this page loaded or saved last. Without it (the record was added by someone else meanwhile) only what is filled in here counts. */
+function changedFields(spec: Spec, base: Obj | null, cur: Obj): string[] {
+  const fixed = [...spec.conflict.split(','), 'code', 'extra', ...(base ? [] : ['created_at'])], differs = (a: any, b: any) => (base ? !same(a, b) : !empty(b));
+  const out = new Set([...Object.keys(cur).filter((k) => !fixed.includes(k) && differs(base?.[k], cur[k])),
+    ...keysOf(base?.extra, cur.extra).filter((k) => k !== 'pos' && differs(base?.extra?.[k], cur.extra?.[k])).map((k) => 'extra.' + k)]);
+  const has = (k: string) => (k.startsWith('extra.') ? [base?.extra, cur.extra].some((x) => x && k.slice(6) in x) : k in cur);
+  if (base) for (const g of TOGETHER[spec.table] || []) if (g.some((k) => out.has(k))) for (const k of g) if (has(k)) out.add(k);
+  return [...out];
+}
+/** The newest `extra` from the database with only this page's changes put in. */
+function mergeExtra(latest: Obj | null, base: Obj | null, cur: Obj, fields: string[]): Obj {
+  const out: Obj = { ...(latest || {}) };
+  for (const f of fields) {
+    if (!f.startsWith('extra.')) continue;
+    const k = f.slice(6), was = base?.[k], is = cur[k];
+    if (NESTED.includes(k)) {
+      const o: Obj = { ...(out[k] || {}) };
+      for (const x of keysOf(was, is)) if (!same(was?.[x], is?.[x])) { if (is && x in is) o[x] = is[x]; else delete o[x]; }
+      if (Object.keys(o).length || k in cur) out[k] = o; else delete out[k];
+    } else if (k in cur) out[k] = is; else delete out[k];
+  }
+  return out;
+}
+
+// ---------- messages ----------
+const NAMES: Record<string, string> = { members: 'Team member', pipeline_stages: 'Stage', workflows: 'Workflow', eligibility_rules: 'Rule', webhooks: 'Webhook', phone_numbers: 'Phone number', lenders: 'Lender', contacts: 'Contact', campaigns: 'Campaign', ads: 'Ad',
+  leads: 'Lead', deals: 'Deal', submissions: 'Submission', offers: 'Offer', fundings: 'Funding', documents: 'Document', tasks: 'Task', intake_items: 'Intake item', conversations: 'Conversation', automation_runs: 'Automation run' };
+const listed = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
+// what Sales Managers and Processors see all of; Global Admins and Admins see all of everything that is saved from here
+const TEAM_SEES = ['deals', 'leads', 'contacts', 'submissions', 'offers', 'documents'];
+// rows the database deletes together with their deal or lead
+const PARTS_OF_DEAL = ['submissions', 'offers', 'fundings', 'documents', 'activities', 'tasks', 'conversations'];
+type Item = { k: string; j: string; cur: Obj; base: Obj | null; fields: string[]; latest?: Obj; seen?: string; missed?: boolean };
+
 export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) => void, onMoved: (list: Moved[]) => void = () => {}) {
   const snap = new Map<string, Map<string, string>>();   // table -> key -> row JSON last written
   let wsSnap = '';
-  let pending: Obj | null = null, running = false, timer: ReturnType<typeof setTimeout> | null = null;
+  let pending: Obj | null = null, running = false, timer: ReturnType<typeof setTimeout> | null = null, retry: ReturnType<typeof setTimeout> | null = null, retries = 0;
+  const gone = new Set<string>();     // 'table|key' of records someone else deleted, and the ids of such deals and leads: they stay deleted
+  const failed = new Set<string>();   // refused last time: sent apart from the others
+  const lost = new Map<string, string>();   // new records whose save got no answer -> what was sent
 
   const rowKey = (spec: Spec, r: Obj) => String(r[spec.key]);
   // A row with no key (e.g. a record made by the server without a code) can never be matched to its database row:
   // saving it would insert a new copy every time (this turned 6 tasks into 216,000). Such rows are never saved from here.
   const keyed = (spec: Spec, r: Obj) => r[spec.key] !== null && r[spec.key] !== undefined && r[spec.key] !== '';
 
+  // the rows of a table as they would be saved, each with its lasting place in the list
+  function rowsOf(spec: Spec, S: Obj): Obj[] {
+    const rows = spec.rows(S, maps, ctx).filter((r) => keyed(spec, r));
+    if (rows[0]?.extra?.pos === undefined || ['activities', 'submissions', 'offers'].includes(spec.table)) return rows;
+    const at = places(maps, spec.table, rows.map((r) => rowKey(spec, r)), rows.map((r) => r.extra.pos));
+    rows.forEach((r, i) => { r.extra.pos = at[i]; });
+    return rows;
+  }
+
   // Remember what the database already holds, so the first save only writes real changes.
   function prime(S: Obj) {
     for (const spec of SPECS) {
       const m = new Map<string, string>();
-      for (const r of spec.rows(S, maps, ctx)) if (keyed(spec, r)) m.set(rowKey(spec, r), JSON.stringify(r));
+      for (const r of rowsOf(spec, S)) m.set(rowKey(spec, r), JSON.stringify(r));
       snap.set(spec.table, m);
     }
     wsSnap = JSON.stringify(workspaceRow(S));
@@ -428,7 +538,7 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
   // ---------- numbers of new deals and leads ----------
   // The browser picks a number (D-1002) from what it knew when it opened, so someone else may have taken it since.
   // `renamed` leads from every number that turned out to be taken to the one the record has now.
-  const rowIds = new WeakMap<Obj, string>(), picked = new WeakMap<Obj, string>(), renamed = new Map<string, string>();
+  const rowIds = new WeakMap<Obj, string>(), firstSent = new WeakMap<Obj, string>(), picked = new WeakMap<Obj, string>(), renamed = new Map<string, string>();
   const now = (code: string) => renamed.get(code) ?? code;
   const isSaved = (code: string) => maps.deal.has(code) || maps.lead.has(code);
   /** The final number of a deal or lead. A new one has it after its first save; until then this waits. */
@@ -456,23 +566,29 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
 
   // Puts new deals or leads in the database. They are only ever added: if a number is taken the database skips the row
   // (also when it belongs to a deal this person may not see), and the record tries again with the next free number.
-  async function addNew(S: Obj, table: 'deals' | 'leads'): Promise<number> {
+  // One that the database refuses is reported in `errors` and waits; the others are added.
+  async function addNew(S: Obj, table: 'deals' | 'leads', errors: string[]): Promise<number> {
     const { sb, ws } = ctx, spec = SPECS.find((x) => x.table === table)!, prefix = table === 'deals' ? 'D-' : 'L-', known = table === 'deals' ? maps.deal : maps.lead;
+    const skip = new Set<Obj>(), why = new Map<string, string[]>();   // refused now, and why
     const moved: Moved[] = [];
     let writes = 0;
     try {
       for (let tries = 1; ; tries++) {
         const list: Obj[] = S[table] || [];
         if (list.every((x) => !x.id || known.has(x.id))) return writes;
-        const open = waiting(S), rows = spec.rows(S, maps, ctx);
-        const todo = list.map((x, i) => ({ x, row: rows[i] })).filter(({ x, row }) => x.id && !known.has(x.id) && !open.has(row.extra?.deal));   // a lead waits for its deal
-        const taken: Obj[] = [];
-        for (let i = 0; i < todo.length; i += 100) {
-          const part = todo.slice(i, i + 100);
-          for (const { x } of part) if (!rowIds.has(x)) rowIds.set(x, crypto.randomUUID());
-          const { data, error } = await sb.from(table).upsert(part.map(({ x, row }) => ({ ...row, id: rowIds.get(x) })), { onConflict: spec.conflict, ignoreDuplicates: true }).select('id,code');
-          if (error) throw new Error(error.message);
-          const added = new Set((data as Obj[]).map((r) => r.id)), left = part.filter(({ x }) => !added.has(rowIds.get(x)));
+        const open = waiting(S), byCode = new Map(rowsOf(spec, S).map((r) => [r.code, r]));
+        const todo = list.filter((x) => x.id && !known.has(x.id) && !skip.has(x)).map((x) => ({ x, row: byCode.get(x.id)! })).filter(({ row }) => !open.has(row.extra?.deal));   // a lead waits for its deal
+        const taken: Obj[] = [], isBad = ({ x }: { x: Obj }) => failed.has(rowIds.get(x) || '');
+        for (let part of [...parts(todo.filter((t) => !isBad(t)), PART), ...parts(todo.filter(isBad), PART)]) {   // refused last time: apart, so they never hold up the others
+          for (const { x, row } of part) { if (!rowIds.has(x)) rowIds.set(x, crypto.randomUUID()); if (!firstSent.has(x)) firstSent.set(x, JSON.stringify(row)); }
+          const added = new Set<string>();
+          await send(part, async (some) => {
+            const { data, error } = await ask(sb.from(table).upsert(some.map(({ x, row }) => ({ ...row, id: rowIds.get(x) })), { onConflict: spec.conflict, ignoreDuplicates: true }).select('id,code'));
+            if (!error) for (const r of data) added.add(r.id);
+            return error;
+          }, ({ x }, e) => { if (!refused(e)) throw new Error(e.message); skip.add(x); failed.add(rowIds.get(x)!); why.set(e.message, [...(why.get(e.message) || []), x.id]); });
+          part = part.filter(({ x }) => !skip.has(x));
+          const left = part.filter(({ x }) => !added.has(rowIds.get(x)!));
           writes += part.length - left.length;
           // skipped: either the number is someone else's, or this very record was saved before and the answer got lost
           const own = new Set<string>();
@@ -484,7 +600,9 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
           if (!snap.has(table)) snap.set(table, new Map());
           for (const { x, row } of part) {
             const id = rowIds.get(x)!;
-            if (added.has(id)) snap.get(table)!.set(x.id, JSON.stringify(row)); else if (!own.has(id)) { taken.push(x); continue; }
+            // saved before: the database has what was sent then, and later edits are saved as edits
+            if (added.has(id)) snap.get(table)!.set(x.id, JSON.stringify(row)); else if (own.has(id)) snap.get(table)!.set(x.id, firstSent.get(x)!); else { taken.push(x); continue; }
+            failed.delete(id); maps.row.set(`${table}|${x.id}`, id);
             spec.returning!([{ id, code: x.id }], maps);
             if (picked.has(x)) moved.push({ from: picked.get(x)!, to: x.id });
           }
@@ -498,21 +616,194 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
         let n = Math.max(top[prefix], ...(S[table] as Obj[]).map((x) => +str(x.id).slice(2) || 0));
         for (const x of taken) rename(S, x, prefix + ++n);
       }
-    } finally { if (moved.length) onMoved(moved); }
+    } finally { for (const [m, codes] of why) errors.push(`${table}: ${m} (${listed(codes)})`); if (moved.length) onMoved(moved); }
+  }
+
+  // ---------- one table: add what is new, change what was changed here ----------
+  const nameOf = (spec: Spec, { k, cur }: { k: string; cur: Obj }) => {
+    const what = NAMES[spec.table] || spec.table, deal = maps.dealCode.get(cur.deal_id);
+    if (spec.table === 'deals' || spec.table === 'leads') return `${what} ${k}`;
+    if (spec.table === 'documents') return `${what} ${cur.doc_key} of ${deal}`;
+    const name = cur.title || cur.name || cur.label || cur.subject;
+    return name ? `${what} "${name}"` : deal ? `${what} of ${deal}` : what;
+  };
+  type Told = { errors: string[]; notes: string[]; me?: Promise<Obj | undefined> };
+  /** May this person, with the role they have right now, see every record of this table? Only then "not there" means "deleted". */
+  async function seesAll(table: string, told: Told) {
+    told.me ||= ask(ctx.sb.from('members').select('access,role,active').eq('id', ctx.myMemberId)).then(({ data }) => data[0]);
+    const me = await told.me;
+    if (!me?.active) return false;
+    return table === 'fundings' ? me.access === 'global_admin' : me.role === 'owner' || (['manager', 'processor'].includes(me.access) && TEAM_SEES.includes(table));
+  }
+
+  async function saveTable(spec: Spec, list: Item[], told: Told): Promise<number> {
+    const { sb, ws } = ctx, { table } = spec, owner = ctx.role === 'owner', prev = snap.get(table)!, tag = (k: string) => `${table}|${k}`, id = idCol(table);
+    const conflict = spec.conflict.split(','), match = (r: Obj) => conflict.map((c) => r[c]).join('|');
+    const errors = new Map<string, string[]>(), refusals: [Item, Failure][] = [];
+    let writes = 0, offline = 0;
+    const done = (it: Item) => { prev.set(it.k, it.j); failed.delete(tag(it.k)); lost.delete(tag(it.k)); writes++; };
+    const problem = (it: Item, message: string) => { failed.add(tag(it.k)); errors.set(message, [...(errors.get(message) || []), nameOf(spec, it)]); };
+    const bad = (it: Item, e: Failure) => { if (refused(e)) refusals.push([it, e]); else { offline++; problem(it, e.message); } };
+    const wasRefused = (it: Item) => failed.has(tag(it.k));
+    const groups = (items: Item[], n: number) => [...parts(items.filter((it) => !wasRefused(it)), n), ...parts(items.filter(wasRefused), n)];
+
+    let edits = list.filter((it) => it.base);
+    const fresh = list.filter((it) => !it.base);
+    for (const part of groups(spec.insertOnly ? list : fresh, 500)) {
+      if (offline) { for (const it of part) problem(it, 'not sent, the connection failed'); continue; }
+      if (spec.insertOnly) {   // history, calls: only ever added
+        await send(part, async (some) => {
+          const rows = some.map((it) => it.cur);
+          const { error } = await ask(spec.plainForAgent && !owner ? sb.from(table).insert(rows) : sb.from(table).upsert(rows, { onConflict: spec.conflict, ignoreDuplicates: true }));
+          if (error && !(some.length === 1 && error.code === '23505')) return error;   // one that is already there was saved before
+          some.forEach(done); return null;
+        }, bad);
+        continue;
+      }
+      await send(part, async (some) => {
+        const { data, error } = await ask(sb.from(table).upsert(some.map((it) => it.cur), { onConflict: spec.conflict, ignoreDuplicates: true }).select([...new Set([id, ...conflict])].join(',')));
+        if (error) { if (!refused(error)) for (const it of some) if (!lost.has(tag(it.k))) lost.set(tag(it.k), it.j); return error; }
+        const added = new Map(data.map((r) => [match(r), r]));
+        for (const it of some) {
+          const r = added.get(match(it.cur));
+          // already there: added by someone else (keep theirs, fill in ours), or by this page when the answer got lost
+          if (!r) { it.base = lost.has(tag(it.k)) ? JSON.parse(lost.get(tag(it.k))!) : null; edits.push(it); continue; }
+          maps.row.set(tag(it.k), r[id]); spec.returning?.([r], maps); done(it);
+        }
+        return null;
+      }, bad);
+    }
+
+    edits = edits.filter((it) => { it.fields = changedFields(spec, it.base, it.cur); if (!it.fields.length && maps.row.has(tag(it.k))) { prev.set(it.k, it.j); return false; } return true; });
+    const inExtra = (it: Item) => it.fields.some((f) => f.startsWith('extra.'));
+    const columns = (it: Item) => Object.fromEntries(it.fields.filter((f) => !f.startsWith('extra.')).map((f) => [f, it.cur[f]]));
+    const guard = table === 'automation_runs' ? 'extra' : 'updated_at';   // automation runs have no updated_at: their `extra` itself is compared
+    const stamp = (r: Obj) => (guard === 'extra' ? JSON.stringify(r.extra) : r.updated_at);
+    const missing: Item[] = [];
+
+    // Reads the newest version. A record is known by its database id; its code or number is only used when that id is not known yet.
+    async function look(items: Item[]) {
+      const withExtra = items.some(inExtra), cols = [...new Set([id, ...conflict, ...(withExtra ? ['extra', guard] : [])])].join(',');
+      for (const it of items) it.latest = undefined;
+      const byId = items.filter((it) => maps.row.has(tag(it.k)));
+      if (byId.length) {
+        const { data, error } = await ask(sb.from(table).select(cols).eq('workspace_id', ws).in(id, byId.map((it) => maps.row.get(tag(it.k))!)));
+        if (error) { items.forEach((it) => bad(it, error)); return []; }
+        const rows = new Map(data.map((r) => [r[id], r])); for (const it of byId) it.latest = rows.get(maps.row.get(tag(it.k))!);
+      }
+      // a record with another id is another record, even with the same number (D-1005 deleted and given out again); only a document slot is itself
+      const rest = items.filter((it) => !it.latest && (table === 'documents' || !maps.row.has(tag(it.k))));
+      if (rest.length) {
+        let q = sb.from(table).select(cols).eq('workspace_id', ws);
+        for (const c of conflict) if (c !== 'workspace_id') q = q.in(c, [...new Set(rest.map((it) => it.cur[c]))]);
+        const { data, error } = await ask(q);
+        if (error) { rest.forEach((it) => bad(it, error)); return items.filter((it) => it.latest); }
+        const rows = new Map(data.map((r) => [match(r), r]));
+        for (const it of rest) { it.latest = rows.get(match(it.cur)); if (it.latest) { maps.row.set(tag(it.k), it.latest[id]); it.seen = undefined; it.missed = false; spec.returning?.([it.latest], maps); } }
+      }
+      return items.filter((it) => {   // sorts out the ones that cannot be saved
+        if (!it.latest) { missing.push(it); return false; }
+        if (it.missed && (!inExtra(it) || it.seen === stamp(it.latest))) { problem(it, 'Not allowed for your role'); return false; }   // it is there, nobody changed it, and still nothing was saved
+        it.seen = inExtra(it) ? stamp(it.latest) : undefined;
+        return true;
+      });
+    }
+    // `extra` is one column, so its newest version is read first and the save only counts if nobody changed the record in between
+    const saveOne = (it: Item, missed: Item[]) => async () => {
+      if (offline > 2) return problem(it, 'not sent, the connection failed');
+      const { data, error } = await ask(sb.from(table).update({ ...columns(it), extra: mergeExtra(it.latest!.extra, it.base?.extra, it.cur.extra || {}, it.fields) }).eq('workspace_id', ws).eq(id, it.latest![id]).eq(guard, it.seen!).select(id));
+      if (error) bad(it, error); else if (data.length) done(it); else missed.push(it);
+    };
+    const saveMany = (items: Item[], missed: Item[]) => async () => {
+      if (offline > 2) return items.forEach((it) => problem(it, 'not sent, the connection failed'));
+      await send(items, async (some) => {
+        const { data, error } = await ask(sb.from(table).update(columns(some[0])).eq('workspace_id', ws).in(id, some.map((it) => maps.row.get(tag(it.k))!)).select(id));
+        if (error) return error;
+        const ids = new Set(data.map((r) => r[id])); for (const it of some) if (ids.has(maps.row.get(tag(it.k)))) done(it); else missed.push(it);
+        return null;
+      }, bad);
+    };
+    for (let round = 1; edits.length; round++) {
+      if (round > MERGES) { edits.forEach((it) => problem(it, 'someone else keeps changing it at the same moment')); break; }
+      const missed: Item[] = [];
+      const straight = edits.filter((it) => !inExtra(it) && !it.missed && maps.row.has(tag(it.k))), first = edits.filter((it) => !straight.includes(it));
+      for (const part of parts(first, PART)) {
+        const ready = await look(part);
+        straight.push(...ready.filter((it) => !inExtra(it)));
+        await lanes(ready.filter(inExtra).map((it) => saveOne(it, missed)));
+      }
+      // the same change on many records is one request
+      const alike = new Map<string, Item[]>();
+      for (const it of straight) { if (!it.fields.length) { prev.set(it.k, it.j); continue; } const g = `${wasRefused(it)}${JSON.stringify(columns(it))}`; if (alike.has(g)) alike.get(g)!.push(it); else alike.set(g, [it]); }
+      await lanes([...alike.values()].flatMap((g) => parts(g, PART)).map((g) => saveMany(g, missed)));
+      for (const it of missed) it.missed = true;
+      edits = missed;
+    }
+
+    // ---------- nothing was changed, or refused: find out why before saying it ----------
+    const orphans = [...missing, ...refusals.filter(([, e]) => e.code === '23503' || e.code === '42501').map(([it]) => it)];
+    const parents = [...new Set(orphans.flatMap(({ cur }) => [cur.deal_id, cur.lead_id]).filter(Boolean))] as string[];
+    const without = parents.length ? await parentsAway(parents, told) : new Map<string, string>();
+    // the deal or lead it belongs to is not there: that is told once, not for every part of it
+    const parentAway = (it: Item) => {
+      const p = [it.cur.deal_id, it.cur.lead_id].find((id) => without.has(id) || gone.has(id));
+      if (!p) return false;
+      if (gone.has(p) && PARTS_OF_DEAL.includes(table)) forget(spec, it); else problem(it, without.get(p) || 'Its deal or lead was deleted');
+      return true;
+    };
+    if (missing.length) {
+      const sure = await seesAll(table, told), again = sure ? await ask(sb.from(table).select(id).eq('workspace_id', ws).in(id, missing.map((it) => maps.row.get(tag(it.k))).filter(Boolean) as string[])) : null;
+      const back = new Set((again?.data || []).map((r) => r[id])), away: Item[] = [];
+      for (const it of missing) {
+        if (parentAway(it)) continue;
+        const row = maps.row.get(tag(it.k));
+        if (!row) problem(it, 'It exists already, and your role cannot change it');
+        else if (!sure || again?.error || back.has(row)) problem(it, 'It was deleted, or you no longer have access to it');
+        else { away.push(it); forget(spec, it); }
+      }
+      if (away.length) told.notes.push(`${listed(away.map((it) => nameOf(spec, it)))} ${away.length > 1 ? 'were' : 'was'} deleted by someone else, so this change was not saved. Reload the page to update your screen.`);
+    }
+    for (const [it, e] of refusals) if (!parentAway(it)) {
+      problem(it, /row-level security/.test(e.message) ? 'Not allowed for your role' : e.message);
+    }
+    for (const [message, names] of errors) {
+      const who = listed([...new Set(names)]);
+      told.errors.push(message.startsWith('It ') ? `${who}${message.slice(2)}` : message.startsWith('Not allowed') ? `${message}: ${who}` : `${table}: ${message} (${who})`);
+    }
+    return writes;
+  }
+  /** Deleted by someone else: it is not saved again and not made again. */
+  function forget(spec: Spec, it: Item) {
+    snap.get(spec.table)!.set(it.k, it.j); failed.delete(`${spec.table}|${it.k}`);
+    gone.add(`${spec.table}|${it.k}`); if (spec.table === 'deals' || spec.table === 'leads') gone.add(maps.row.get(`${spec.table}|${it.k}`)!);
+  }
+  /** Of these deals and leads (database ids): those that are not there for this person, with what to say about them. */
+  async function parentsAway(ids: string[], told: Told) {
+    const out = new Map<string, string>();
+    for (const [table, codes] of [['deals', maps.deal], ['leads', maps.lead]] as const) for (const part of parts([...codes].filter(([, id]) => ids.includes(id) && !gone.has(id)), PART)) {
+      const sure = await seesAll(table, told), { data, error } = await ask(ctx.sb.from(table).select('id').eq('workspace_id', ctx.ws).in('id', part.map(([, id]) => id)));
+      if (error) continue;
+      for (const [code, id] of part) if (!data.some((r) => r.id === id)) {
+        if (!sure) { out.set(id, `${NAMES[table]} ${code} was deleted, or you no longer have access to it`); continue; }
+        gone.add(id); gone.add(`${table}|${code}`); out.set(id, `${NAMES[table]} ${code} was deleted`);
+        told.notes.push(`${NAMES[table]} ${code} was deleted by someone else, so changes to it were not saved. Reload the page to update your screen.`);
+      }
+    }
+    return out;
   }
 
   async function flush(S: Obj, initial = false) {
-    const errors: string[] = [];
+    const errors: string[] = [], notes: string[] = [], told: Told = { errors, notes };
     let writes = 0;
     const { sb, ws } = ctx;
-    if (!canWrite(ctx)) return { errors, writes };   // read-only roles never save
+    if (!canWrite(ctx)) return { errors, notes, writes };   // read-only roles never save
     const owner = ctx.role === 'owner', global = isGlobal(ctx);
 
     if (renamed.size) eachLink(S, now);   // a form that was open while a number changed may have saved the old one
     const deletes: [Spec, string[]][] = [];
     for (const spec of SPECS) {
       if (spec.table === 'leads') {   // people and lenders are saved; everything after this can point to a deal or lead
-        for (const table of ['deals', 'leads'] as const) try { writes += await addNew(S, table); } catch (e: any) { errors.push(`${table}: ${e?.message || e}`); }
+        for (const table of ['deals', 'leads'] as const) try { writes += await addNew(S, table, errors); } catch (e: any) { errors.push(`${table}: ${e?.message || e}`); }
         let early = false; const open = waiting(S);   // calling lists and voicemails are in the workspace row
         eachLink({ voicemails: S.voicemails, listFiles: S.listFiles }, (code) => { early ||= open.has(code); return code; });
         const w = workspaceRow(S), j = JSON.stringify(w);
@@ -526,54 +817,62 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
       // rows of, or pointing to, a deal or lead that is not in the database yet wait until it is
       const open = waiting(S), held = (r: Obj) => open.size > 0 && ((spec.table === 'deals' || spec.table === 'leads') && open.has(r.code)
         || [r.extra?.deal, r.extra?.id, r.context?.d, r.context?.l].some((c) => open.has(c)) || !!str(r.action ?? (spec.table === 'activities' ? r.body : '')).match(/\b[DL]-\d+\b/g)?.some((c: string) => open.has(c)));
-      const desired = spec.rows(S, maps, ctx).filter((r) => keyed(spec, r));
-      const prev = snap.get(spec.table) || new Map<string, string>();
-      const next = new Map<string, string>();
-      const changed: Obj[] = [];
-      for (const r of desired) { const k = rowKey(spec, r); if (held(r)) { if (prev.has(k)) next.set(k, prev.get(k)!); continue; } const j = JSON.stringify(r); next.set(k, j); if (prev.get(k) !== j) changed.push(r); }
-      const gone = [...prev.keys()].filter((k) => !next.has(k));
-      let ok = true;
-      for (let i = 0; i < changed.length; i += 500) {
-        const chunk = changed.slice(i, i + 500);
-        const q = spec.plainForAgent && !owner ? sb.from(spec.table).insert(chunk)
-          : sb.from(spec.table).upsert(chunk, { onConflict: spec.conflict, ignoreDuplicates: !!spec.insertOnly });
-        const { data, error } = spec.returning ? await q.select('id,' + spec.key) : await q;
-        if (error) { ok = false; errors.push(`${spec.table}: ${error.message}`); break; }
-        writes += chunk.length;
-        if (spec.returning && data) spec.returning(data as Obj[], maps);
+      if (!snap.has(spec.table)) snap.set(spec.table, new Map());
+      const prev = snap.get(spec.table)!, here = new Set<string>(), changed: Item[] = [];
+      for (const r of rowsOf(spec, S)) {
+        const k = rowKey(spec, r); here.add(k);
+        if (held(r)) continue;
+        const j = JSON.stringify(r), was = prev.get(k);
+        if (was === j) continue;
+        const cur = JSON.parse(j), away = [r.deal_id, r.lead_id].some((id) => gone.has(id));
+        if (gone.has(`${spec.table}|${k}`) || (away && PARTS_OF_DEAL.includes(spec.table))) { prev.set(k, j); continue; }   // deleted by someone else
+        if (away) for (const c of ['deal_id', 'lead_id']) if (gone.has(cur[c])) cur[c] = null;   // calls and intake stay, without the deal
+        changed.push({ k, j, cur, base: was ? JSON.parse(was) : null, fields: [] });
       }
-      if (ok) { snap.set(spec.table, next); if (gone.length && !spec.keepRemoved && global) deletes.push([spec, gone]); }
+      if (changed.length) writes += await saveTable(spec, changed, told);
+      const removed = [...prev.keys()].filter((k) => !here.has(k) && !(gone.has(`${spec.table}|${k}`) && prev.delete(k)));   // deleted by someone else already: nothing to do
+      if (removed.length && !spec.keepRemoved && global) deletes.push([spec, removed]); else for (const k of removed) prev.delete(k);
     }
     // deletes run children-first
-    for (const [spec, gone] of deletes.reverse()) {
-      for (let i = 0; i < gone.length; i += 200) {
-        const part = gone.slice(i, i + 200);
+    for (const [spec, keys] of deletes.reverse()) {
+      const why = new Set<string>();
+      for (const part of parts(keys, 200)) await send(part, async (some) => {
         const q = spec.softDelete ? sb.from(spec.table).update({ active: false }) : sb.from(spec.table).delete();
-        const { error } = await q.eq('workspace_id', ws).in(spec.key, part);
-        if (error) errors.push(`${spec.table} (remove): ${error.message}`); else writes += part.length;
-      }
+        const { error } = await ask(q.eq('workspace_id', ws).in(spec.key, some));
+        if (!error) { for (const k of some) snap.get(spec.table)!.delete(k); writes += some.length; }
+        return error;
+      }, (_k, e) => { why.add(e.message); });
+      for (const m of why) errors.push(`${spec.table} (remove): ${m}`);
     }
     if (initial && owner && !errors.length) {
       const { error } = await sb.from('workspaces').update({ initialized_at: new Date().toISOString() }).eq('id', ws);
       if (error) errors.push('workspace: ' + error.message);
     }
-    return { errors, writes };
+    return { errors, notes, writes };
   }
 
   async function run() {
     timer = null; // the 400 ms wait is over (left set, busy() stayed true forever and every page exit warned "Changes may not be saved")
     if (running || !pending) return;
     running = true;
+    if (retry) { clearTimeout(retry); retry = null; }
     const S = pending; pending = null;
+    let again = true;
     onStatus({ state: 'saving' });
     try {
-      const { errors } = await flush(S);
-      onStatus(errors.length ? { state: 'error', message: errors.join(' · '), at: Date.now() } : { state: 'saved', at: Date.now() });
-      if (errors.length) console.error('[crm sync]', errors);
+      const { errors, notes } = await flush(S), all = [...notes, ...errors];
+      again = errors.length > 0;
+      onStatus(all.length ? { state: 'error', message: all.join(' · '), at: Date.now() } : { state: 'saved', at: Date.now() });
+      if (all.length) console.error('[crm sync]', all);
     } catch (e: any) {
       onStatus({ state: 'error', message: e?.message || String(e), at: Date.now() });
     } finally {
       running = false;
+      if (!again) retries = 0;
+      else if (!pending && retries < AGAIN.length) {   // what failed is still waiting: try again without anyone doing anything
+        retry = setTimeout(() => { retry = null; pending ||= S; run(); }, AGAIN[retries++] * 1000);
+        (retry as { unref?: () => void }).unref?.();
+      }
       if (pending) run();
     }
   }
@@ -583,13 +882,14 @@ export function createSync(ctx: SyncCtx, maps: Maps, onStatus: (s: SyncStatus) =
     // called on every save(); batches quick bursts of changes
     persist(S: Obj) {
       try { if (S?.settings?.theme) localStorage.setItem(THEME_KEY, S.settings.theme); } catch { /* ignore */ }
-      pending = S;
+      pending = S; retries = 0;
       if (timer) clearTimeout(timer);
+      if (retry) { clearTimeout(retry); retry = null; }
       timer = setTimeout(run, 400);
     },
     // first save of a brand-new workspace: write everything, then mark it initialized
     async importAll(S: Obj, report: (s: SyncStatus) => void) {
-      snap.clear(); wsSnap = '';
+      snap.clear(); maps.row.clear(); maps.pos.clear(); wsSnap = '';
       report({ state: 'saving', message: 'Importing the CRM data into the database…' });
       // a failed earlier attempt may have left rows behind: start clean so a retry never duplicates
       const { error: ce } = await ctx.sb.rpc('crm_clear_uninitialized', { ws: ctx.ws });
