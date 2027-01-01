@@ -4,6 +4,14 @@ export type Change = { date: string; title: string; what: string[]; before?: str
 export const REPO = 'https://github.com/mareyam/funding-crm-next';
 
 export const CHANGES: Change[] = [
+  { date: '2027-01-01', title: 'Edit and the deal page show the newest data', what: [
+    'Edit on a deal or a lead gets the newest data first, then opens the form. The button shows "Checking…" meanwhile, never longer than 2 seconds.',
+    'A deal page updates itself when you open it and when you come back to its tab. No reload is needed.',
+    'What you are typing is never lost: an open form, a note or the Underwriting form stays as it is. Changes you have not saved yet stay too.',
+    'Saving a form (Edit deal, Edit lead, Underwriting, Edit funding) saves only the fields you changed in it.',
+    'With a slow or broken connection you see "Could not check for newer changes" and can still work.',
+    'If a deal or lead was deleted, or you no longer have access to it, a message says so.',
+  ], before: 'A tab kept showing the data from when it was opened, also in Edit, until the page was reloaded.', commits: [] },
   { date: '2027-01-01', title: 'People no longer overwrite each other\'s changes', what: [
     'Saving sends only the fields you changed. Two people can work on the same deal, lead, task, contact, lender, submission, offer or document, and both changes stay.',
     'If two people change the same field, the last save wins.',
