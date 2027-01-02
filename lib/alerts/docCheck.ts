@@ -7,6 +7,8 @@ import 'server-only';
 import { sendSlack } from './slack';
 import { dealLink, esc, tellErrors } from './errors';
 import { MAIL_FROM, sendMime } from '@/lib/google/outbox';
+import { PHONE } from '@/lib/email/template';
+import { saidStop } from '@/lib/nurture/optout';
 import { workspaceToken } from '@/lib/google/server';
 import { changeExtra } from '@/lib/google/stamp';
 import { queueClient } from '@/lib/jobs/queue';
@@ -156,6 +158,8 @@ export const unmarkTold = (q: any, ws: string, prefix: string, keys: string[]) =
 async function emailMerchant(sb: any, ws: string, dealId: string, deal: any, bullets: string[], keys: string[], q: any) {
   const email = (String(deal.contact_email || '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0];
   if (!email) return false;
+  // who asked us to stop gets no automatic email at all ("not interested" alone does not block this one: it is about their open deal)
+  try { if (await saidStop(q, ws, email)) return false; } catch (e) { await tellErrors(sb, ws, 'Missing-documents merchant email was not sent', [(e as Error).message], deal); return false; }
   const prefix = `missing-merchant:${dealId}:`;
   let was = await toldList(q, ws, prefix);
   const mine = await markTold(q, ws, prefix, keys.filter((k) => !was.includes(k)));
@@ -163,7 +167,7 @@ async function emailMerchant(sb: any, ws: string, dealId: string, deal: any, bul
   const name = deal.contact_name || '';
   const biz = deal.business || 'your business';
   const list = bullets.map((b) => `- ${b}`).join('\n');
-  const body = `Hi${name ? ' ' + name.split(/\s/)[0] : ''},\n\nThank you for your application. To move your file forward we still need:\n\n${list}\n\nYou can reply to this email with the PDFs attached. Phone photos or screenshots of the statements work too.\n\nThanks,\nAllstate Fund Pros\n(516) 321-0910`;
+  const body = `Hi${name ? ' ' + name.split(/\s/)[0] : ''},\n\nThank you for your application. To move your file forward we still need:\n\n${list}\n\nYou can reply to this email with the PDFs attached. Phone photos or screenshots of the statements work too.\n\nThanks,\nAllstate Fund Pros\n${PHONE}`;
   const { token } = await workspaceToken(sb, ws);
   const b64 = (t: string) => Buffer.from(t).toString('base64');
   const subject = `Documents needed for ${biz}`;

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { optedOut } from '@/lib/nurture/optout';
 
 // Nurture Sequence 3: "Renewal follow-up". A merchant whose newest funding has reached its renewal date (50% of
 // the term) is added here, one row per funding (source_key "renewal:<funding code>"), so they are never added twice.
@@ -30,7 +31,7 @@ export async function enrollRenewals(sb: Sb, ws: string, { dryRun = false, now =
   const allFunds = must(await sb.from('fundings').select('deal_id, funded_at').eq('workspace_id', ws), 'all fundings') as any[];
   const ms = must(await sb.from('nurture_merchants').select('id, source_key, email, sequence, status').eq('workspace_id', ws), 'nurture') as any[];
   const dnc = new Set((must(await sb.from('do_not_call').select('phone').eq('workspace_id', ws), 'dnc') as any[]).map((x) => digits(x.phone)));
-  const keys = new Set(ms.map((m) => m.source_key));
+  const keys = new Set(ms.map((m) => m.source_key)), gone = await optedOut(sb, ws);
   const plan: RenewalPlan = { added: 0, eligible: 0, already: 0, list: [] };
   const fresh: any[] = [];
   const seen = new Set<string>();
@@ -46,6 +47,7 @@ export async function enrollRenewals(sb: Sb, ws: string, { dryRun = false, now =
     if (allFunds.some((x) => x.deal_id === f.deal_id && Date.parse(x.funded_at) > Date.parse(f.funded_at))) { skip('Already renewed (newer funding on the deal)'); continue; }
     if (!['RNW', 'FND'].includes(d.stage)) { skip(`Deal is in stage ${d.stage}`); continue; }
     if (!email) { skip('No email address on the deal'); continue; }
+    if (gone.has(email)) { skip('Opted out of emails'); continue; }
     if (d.contact_phone && dnc.has(digits(d.contact_phone))) { skip('On Do Not Call'); continue; }
     const other = ms.find((m) => String(m.email).toLowerCase() === email && RUNNING.has(m.status));
     if (other) { skip(`Already in the ${other.sequence} sequence (${other.status})`); continue; }

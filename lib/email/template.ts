@@ -7,6 +7,20 @@
 export const SIGNER = 'Alex Davydov';
 export const COMPANY = 'Allstate Fund Pros';
 export const PHONE = '(646) 342-8998';
+/** The old office number, (516) 321-0910 in any way it is written, becomes PHONE. Every other number stays. */
+const GAP = '[\\s\\u00a0().\\-\\u2010-\\u2015·/]*';
+const OLD_PHONE = new RegExp(`(?<!\\d)(?:\\+?1${GAP})?\\(?516${GAP}321${GAP}0910(?!\\d)`, 'g');
+export const currentPhone = (text: string) => text.replace(OLD_PHONE, PHONE);
+
+/** The end of every nurture sequence email: postal address and how to stop. saved = "Business address" on the Nurture page. */
+export const ADDRESS = `${COMPANY}, 8007 189th Street, Hollis, NY 11423`;
+export const STOP_LINE = 'Don\'t want these emails? Reply "stop" and we won\'t email you again.';
+export function nurtureFooter(saved = '') {
+  const a = saved.replace(/\s+/g, ' ').trim();
+  // an address has a number in it: empty or only the company name is not an address
+  const address = !/\d/.test(a) ? ADDRESS : a.toLowerCase().includes(COMPANY.toLowerCase()) ? a : `${COMPANY}, ${a}`;
+  return `${address}\n${STOP_LINE}`;
+}
 
 export type Row = { icon?: string; label: string; value: string };
 export type Section = { icon?: string; title: string; bullets?: string[]; rows?: Row[] };
@@ -62,7 +76,7 @@ export function renderHtml(e: EmailSpec) {
   return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#ffffff">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%"><tr><td>
-<div style="${F};font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#444">${esc(COMPANY)} · ${esc(e.kicker)}</div>
+<div style="${F};font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#444">${esc(COMPANY)}${e.kicker ? ' · ' + esc(e.kicker) : ''}</div>
 <div style="${F};font-size:24px;font-weight:bold;line-height:1.3;margin:8px 0 6px">${esc(e.title)}</div>
 ${e.subtitle ? `<div style="${F};font-size:15px;margin-bottom:16px">${esc(e.subtitle)}</div>` : ''}
 <div style="border:1px solid #e3e6ea;border-radius:10px;padding:24px 24px 18px">
@@ -71,7 +85,7 @@ ${e.paragraphs.map((p) => `<p style="${F};font-size:14px;line-height:1.6;margin:
 ${box}${sections}${steps}
 ${e.closing ? `<p style="${F};font-size:14px;line-height:1.6;margin:16px 0 0">${esc(e.closing)}</p>` : ''}
 <p style="${F};font-size:14px;line-height:1.6;margin:20px 0 0"><b>${esc(SIGNER)}</b><br>${esc(COMPANY)}<br>📞 Call or text: <a href="${telHref(PHONE)}" style="color:#1a56db">${esc(PHONE)}</a></p>
-${e.footer ? `<p style="${F};font-size:11px;color:#6b7280;margin:18px 0 0">${esc(e.footer)}</p>` : ''}
+${e.footer ? `<p style="${F};font-size:11px;color:#6b7280;margin:18px 0 0">${esc(e.footer).replace(/\n/g, '<br>')}</p>` : ''}
 </div></td></tr></table></td></tr></table></body></html>`;
 }
 
@@ -179,12 +193,13 @@ const HEAD: Record<string, string> = { statements: "Let's get your file moving",
 export const exactEmail = (subject: string, body: string): EmailSpec => ({ kicker: '', title: subject, greeting: '', paragraphs: [], exact: body });
 
 /** Merchant follow-up written before the 12/23 templates (nurture): the Claude-written text inside the card, with the "What I need" box. */
-export function merchantEmail(sequence: string, contactName: string, subject: string, body: string, now = new Date(), need?: string[]): EmailSpec {
+export function merchantEmail(sequence: string, contactName: string, subject: string, body: string, now = new Date(), need?: string[], address = ''): EmailSpec {
   const first = String(contactName || '').trim().split(/\s+/)[0];
-  const stage = /^stage_/.test(sequence);
+  const stage = /^stage_/.test(sequence), lender = sequence === 'lender_outreach'; // lenders are never asked for bank statements
+  const footer = nurtureFooter(address);
   const seq = sequence === 'statements' || sequence === 'renewal' || stage ? sequence : 'followup';
   // drop the old sign-off ("Thanks,\nAlex\nAllStateFundPros") and the greeting; the card adds its own
-  const lines = String(body || '').replace(/\r/g, '').trim().split('\n');
+  const lines = String(body || '').replace(/\r/g, '').trim().split('\n').filter((l) => !footer.split('\n').includes(l.trim())); // the footer is never there twice
   while (lines.length && /^(thanks,?|thank you,?|best,?|alex|patrick( stuart)?|allstatefundpros|allstate fund pros|)$/i.test(lines[lines.length - 1].trim())) lines.pop();
   let text = lines.join('\n').trim();
   const g = text.match(/^(hi|hello|hey|dear)\b[^\n]*\n+/i);
@@ -195,13 +210,14 @@ export function merchantEmail(sequence: string, contactName: string, subject: st
   const m0 = ny.getMonth();
   const mon = (k: number) => MONTHS[(m0 - k + 12) % 12].slice(0, 3);
   return {
-    kicker: KICKER[seq], title: `💡 ${HEAD[seq]}${first ? ', ' + first : ''}`, subtitle: subject,
+    kicker: lender ? '' : KICKER[seq], title: `💡 ${lender ? "Let's work together" : HEAD[seq]}${first ? ', ' + first : ''}`, subtitle: subject,
     greeting: `Hi ${first || 'there'},`, paragraphs,
     // stage emails: the box lists only the documents still missing (none = no box)
-    box: stage ? { title: '📋 WHAT I NEED', rows: (need || []).map((x) => ({ icon: '📄', label: x, value: 'PDF or photo' })) } : { title: '📋 WHAT I NEED', rows: [
+    box: lender ? undefined : stage ? { title: '📋 WHAT I NEED', rows: (need || []).map((x) => ({ icon: '📄', label: x, value: 'PDF or photo' })) } : { title: '📋 WHAT I NEED', rows: [
       { icon: '📄', label: `${mon(3)}–${mon(1)} statements`, value: 'PDF' },
       { icon: '📅', label: `${MONTHS[m0]} to date`, value: 'Screenshot OK' },
     ] },
-    closing: stage && !(need || []).length ? 'Just reply here with any questions.' : 'Just reply here with the PDFs.',
+    closing: lender || (stage && !(need || []).length) ? 'Just reply here with any questions.' : 'Just reply here with the PDFs.',
+    footer,
   };
 }

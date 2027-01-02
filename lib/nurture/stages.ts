@@ -2,6 +2,8 @@ import 'server-only';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { docStatus } from '@/lib/alerts/docCheck';
+import { PHONE } from '@/lib/email/template';
+import { optedOut } from './optout';
 
 // Stage emails (user, 12/21): 5 email sequences that follow a deal's pipeline stage.
 //  - Deals that qualify are added by themselves (every background run) and their emails are written from fixed
@@ -93,7 +95,7 @@ export function stageEmails(seqKey: string, m: any, need: string[]) {
     missed_payments: [
       { subject: 'Important: Missed Payment Alert', body: `Dear ${name},\n\nWe hope everything is okay. We wanted to remind you that your recent loan payment is currently outstanding. Kindly review your payment schedule and ensure that the necessary arrangements are made.\n\nWe understand that unexpected situations can arise, and we are here to help find a solution that works for you. If you are facing difficulties or need assistance, please don't hesitate to reach out.\n\nPlease disregard this mail if you have already made the payment.` },
       { subject: 'Urgent: Action Required for Missed Payment', body: `Hey ${name},\n\nThis is a follow-up regarding the unsuccessful payment of your borrowed capital. The account is now overdue. Continued failure to address this matter may result in additional charges or consequences.\n\nPlease respond, as we DO NOT want to head in that direction.\n\nWe urge you to take immediate action. If you are experiencing difficulties, please contact our team to discuss possible solutions.\n\nPlease disregard this mail if you have already made the payment.` },
-      { subject: 'IMPORTANT: Options to Assist with Your Loan Payment', body: `Hi ${name},\n\nIt's come to our attention that your loan payment is still outstanding. We understand that unexpected circumstances can arise.\n\nIs it a bad time financially? We're willing to help you by offering financial assistance.\n\nWe can lower payments or figure out a way to get you back on track. But, if you keep ignoring us, we won't be able to assist you.\n\nTo help you navigate this, we would like to discuss it over a phone call.\n\nPlease contact (516) 321-0910 to discuss the options available to you.\n\nKindly disregard this email if the payment has been made.` },
+      { subject: 'IMPORTANT: Options to Assist with Your Loan Payment', body: `Hi ${name},\n\nIt's come to our attention that your loan payment is still outstanding. We understand that unexpected circumstances can arise.\n\nIs it a bad time financially? We're willing to help you by offering financial assistance.\n\nWe can lower payments or figure out a way to get you back on track. But, if you keep ignoring us, we won't be able to assist you.\n\nTo help you navigate this, we would like to discuss it over a phone call.\n\nPlease contact ${PHONE} to discuss the options available to you.\n\nKindly disregard this email if the payment has been made.` },
       { subject: 'Final Notice: Urgent Action Required', body: `Hey ${name},\n\nThis is a final notice regarding your overdue loan payment. Despite our previous reminders, we have yet to receive your payment. This is the final notice before we escalate the matter further, which may impact your account.\n\nUrgently address this issue by contacting our support team. We are here to help find a resolution that suits your circumstances. We are here to assist you, but prompt action is crucial.\n\nImmediate payment will result in our closing this issue without the need for legal action.\n\nKindly disregard this email if the payment has been made.` },
       { subject: 'Final Notice: Escalation Pending for Unresolved Payment', body: `Hello ${name},\n\nThis is your final notice regarding the unpaid invoice that was due. We have made several attempts to contact you but have not received any response.\n\nAs a result, we are preparing to send your file to collections, and you will be held liable for the unpaid balance and attorney expenses as per the contract.\n\nWe understand that situations can arise where payments can be delayed.\n\nTherefore, if you would like to resolve the issue without going into a legal battle, please get in touch with us. We are willing to work with you and help you lower the payment.\n\nPlease respond to this message as soon as possible so that we can help you out with the situation.` },
     ],
@@ -138,7 +140,7 @@ export async function enrollStages(sb: Sb, ws: string, { dryRun = false } = {}) 
   const ms = must(await sb.from('nurture_merchants').select('id, source_key, email, sequence, status, deal_id').eq('workspace_id', ws).limit(10000), 'nurture') as any[];
   const dnc = new Set((must(await sb.from('do_not_call').select('phone').eq('workspace_id', ws), 'dnc') as any[]).map((x) => digits(x.phone)));
   const funds = must(await sb.from('fundings').select('deal_id, amount, funded_at, lenders(name)').eq('workspace_id', ws).order('funded_at', { ascending: false }).limit(10000), 'fundings') as any[];
-  const keys = new Set(ms.map((m) => m.source_key));
+  const keys = new Set(ms.map((m) => m.source_key)), gone = await optedOut(sb, ws);
   const out = { added: 0, stopped: 0, skipped: [] as { code: string; seq: string; why: string }[], list: [] as { code: string; business: string; seq: string }[] };
 
   // 1. a deal that left the stage: its unsent stage emails stop (sent ones stay as history)
@@ -156,7 +158,7 @@ export async function enrollStages(sb: Sb, ws: string, { dryRun = false } = {}) 
     const skip = (why: string) => out.skipped.push({ code: d.code, seq: sq.name, why });
     if (!email) { skip('No email address on the deal'); continue; }
     if (d.contact_phone && dnc.has(digits(d.contact_phone))) { skip('On Do Not Call'); continue; }
-    if (ms.some((m) => m.status === 'opted_out' && String(m.email).toLowerCase() === email)) { skip('Opted out of emails'); continue; }
+    if (gone.has(email)) { skip('Opted out of emails'); continue; }
     if (seen.has(`${sq.key}:${email}`)) { skip('Same email as another deal on this list'); continue; }
     const f = funds.find((x) => x.deal_id === d.id);
     if (sq.key === 'stage_funded') {

@@ -62,12 +62,12 @@ export async function findJotform(token: string, sinceMs: number, cap = 50, quer
   return getMails(token, ids.slice(0, cap));
 }
 
-/** Message ids matching a Gmail search, newest first (up to `cap`). */
-export async function listIds(token: string, q: string, cap = 500) {
+/** Message ids matching a Gmail search, newest first (up to `cap`). spam: also look in Spam and Trash. */
+export async function listIds(token: string, q: string, cap = 500, spam = false) {
   const ids: string[] = [];
   let page = '';
   do {
-    const j = await g(token, `${API}/messages?maxResults=100&q=${encodeURIComponent(q)}${page ? `&pageToken=${page}` : ''}`);
+    const j = await g(token, `${API}/messages?maxResults=100${spam ? '&includeSpamTrash=true' : ''}&q=${encodeURIComponent(q)}${page ? `&pageToken=${page}` : ''}`);
     for (const m of j.messages || []) ids.push(m.id);
     page = j.nextPageToken || '';
   } while (page && ids.length < cap);
