@@ -232,5 +232,5 @@ test('the SQL files only read; only the private helper runs with more rights, an
   for (const f of parts) assert.match(f, f.startsWith('private.') ? /stable security definer set search_path = ''/ : /stable security invoker set search_path = ''/, f.slice(0, 40));
   assert.ok(!/\b(insert|update|delete|drop|alter|truncate|policy|trigger)\b/i.test(sql)); assert.match(sql, /revoke all on function private\.lending_deals\(uuid\) from public, anon;/); assert.match(sql, /revoke all on function public\.submissions_page[^;]*public\.offers_page[^;]*public\.fit_page[^;]*public\.lender_totals[^;]* from public, anon;/);
   const check = readFileSync(root + 'supabase/READ_ONLY_check_fast_lending.sql', 'utf8').replace(/--.*$/gm, ''); assert.match(check, /begin transaction read only;/); assert.ok(!/\b(insert|update|delete|drop|alter|create|truncate|grant)\b/i.test(check));
-  assert.deepEqual(['/submissions', '/offers', '/lenders', '/fit', '/deals/D-1', '/fitness', '/tasks'].map(isFastPage), [true, true, true, true, true, false, false]);
+  assert.deepEqual(['/submissions', '/offers', '/lenders', '/fit', '/deals/D-1', '/fitness', '/tasks'].map(isFastPage), [true, true, true, true, true, false, true]);
 });

@@ -269,5 +269,5 @@ test('the helpers and document names are those of the old system, and the old sy
   const p = await page(database()); await p.fast(); await p.old(); const { S } = await readBasics({ sb: client(database()), ws: WS, myMemberId: 'me', role: 'owner', access: 'global_admin' }, true), crm = crmOf(S), old = p.w.__CRM;
   for (const k of ['app', 'dl', 'vc', 'stips', 'eq', 'tax', 'pl', 'ds', 'ar', 'bs1', 'bs12', 'other']) assert.equal(C.DOCS[k], old.c.DOCS[k], k);
   assert.equal(JSON.stringify(S.lenders), JSON.stringify(old.S.lenders)); assert.equal(JSON.stringify(S.rules), JSON.stringify(old.S.rules)); assert.equal(crm.h.parseDay('2026-12-05'), old.h.parseDay('2026-12-05')); p.close();
-  assert.deepEqual(['/deals', '/deals/D-1', '/dealsx', '/', '/tasks'].map(isFastPage), [true, true, false, false, false]);
+  assert.deepEqual(['/deals', '/deals/D-1', '/dealsx', '/', '/tasks'].map(isFastPage), [true, true, false, true, true]);
 });

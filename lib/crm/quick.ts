@@ -3,12 +3,14 @@
 // The fast first screen: reads only what one page needs, straight from the database, without the old system (crm-engine.js).
 // It only reads. The records have the same shape as the old system's (records() and basics() in sync.ts, rules in calc.ts),
 // so the same components draw them. Any page can use it: readBasics() for the lists, crmOf() for the helpers, readDeals() for deals,
-// readDeal() for one deal with everything on its page.
+// readDeal() for one deal with everything on its page, useQuickPage() with readTasks, readLeads or readHome for Tasks, Leads and Home.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as C from '@/lib/crm/calc';
+import { useSession } from '@/components/auth/SessionProvider';
 import { canMoney } from '@/lib/crm/access';
 import { addTimeline, basics, knowPeople, newMaps, records, type SyncCtx } from '@/lib/crm/sync';
 import type { Crm } from '@/lib/crm/store';
+import { createClient } from '@/lib/supabase/client';
 
 type Obj = Record<string, any>;
 export type DealsQuery = { owner: string; stages: string[] | null; product: string; search: string; from: string; to: string; since: string; skip: number; take: number };
@@ -105,8 +107,9 @@ const fromList = (ctx: SyncCtx, code: string) => {
 export function crmOf(S: Obj): Crm {
   const s = S as any, user = (id: string) => s.team.find((u: Obj) => u.id === id) || { name: 'Unassigned', color: '#888' };
   const ago = (t: number) => { const n = (Date.now() - t) / 1e3; if (n < 60) return 'just now'; if (n < 3600) return Math.floor(n / 60) + 'm ago'; if (n < 86400) return Math.floor(n / 3600) + 'h ago'; const d = Math.floor(n / 86400); return d < 30 ? d + 'd ago' : C.fdate(t); };
+  const money = (n: number) => '$' + Math.round(+n || 0).toLocaleString('en-US');
   const h = {
-    money: (n: number) => '$' + Math.round(+n || 0).toLocaleString('en-US'), ago, fdate: C.fdate, startDay: C.startDay, parseDay: C.parseDay, user, deal: (id: string) => s.deals.find((d: Obj) => d.id === id),
+    money, short: (n: number) => { n = +n || 0; return n >= 1e6 ? '$' + (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? '$' + (n / 1e3).toFixed(1) + 'k' : money(n); }, pl: (n: number, w: string) => n + ' ' + w + (n === 1 ? '' : 's'), ago, fdate: C.fdate, startDay: C.startDay, parseDay: C.parseDay, user, deal: (id: string) => s.deals.find((d: Obj) => d.id === id),
     initials: (n: string) => String(n).split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase(), first: (n: string) => String(n || '').split(' ')[0],
     stage: (id: string) => C.stage(s, id), sIdx: (id: string) => C.sIdx(s, id), open: (d: any) => C.isOpen(s, d), need: (d: any) => C.need(s, d), missing: (d: any) => C.missing(s, d), paper: C.paper, last: C.lastTouch, stalled: (d: any) => C.stalled(s, d),
     estComm: (d: any) => (d.funding ? d.funding.commission : C.estComm(s, d)),   // the list shows the newest funding's commission
@@ -168,12 +171,72 @@ export function useQuickDeal(ctx: SyncCtx | null, code: string) {
   return { crm, q, gone, failed: !ctx || !!mine?.failed, more, loadMore };
 }
 
+// ---------- Tasks, Leads and Home (supabase/migrations/20270102000055_home_tasks_leads.sql) ----------
+export type TasksQuery = { filter: string; skip: number; take: number };
+export type LeadsQuery = { status: string; skip: number; take: number };
+export type HomeQuery = { mine: boolean };
+/** What the page shows besides the records: each page's own numbers. `S` holds only the records of this page. */
+type Quick<T> = (ctx: SyncCtx, q: T) => Promise<(b: Basics) => { S: Obj; n: Obj }>;
+const dayOf = (t: number) => { const d = new Date(t), two = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+const taskRows = (b: Basics, a: Obj) => {
+  for (const d of a.deals) { b.maps.deal.set(d.code, d.id); b.maps.dealCode.set(d.id, d.code); }
+  return { deals: a.deals.map((d: Obj) => ({ id: d.code, business: d.business })), tasks: a.rows.map(b.rec.toTask) };
+};
+async function tasksPage({ sb, ws }: SyncCtx, q: TasksQuery): Promise<Obj> {
+  const a = await read('tasks_page', sb.rpc('tasks_page', { ws, p_day: dayOf(Date.now()), p_filter: q.filter, p_skip: q.skip, p_take: q.take }));
+  if (a.odd) throw new Error('left to the old system');
+  return a;
+}
+const leadsPage = ({ sb, ws }: SyncCtx, q: LeadsQuery): Promise<Obj> => read('leads_page', sb.rpc('leads_page', { ws, p_status: q.status, p_skip: q.skip, p_take: q.take }));
+
+/** One page of tasks. n: how many tasks every filter has. */
+export const readTasks: Quick<TasksQuery> = async (ctx, q) => { const a = await tasksPage(ctx, q); return (b) => ({ S: { ...b.S, ...taskRows(b, a) }, n: a.counts }); };
+/** One page of leads. n: how many leads every status has ('' = all). */
+export const readLeads: Quick<LeadsQuery> = async (ctx, q) => { const a = await leadsPage(ctx, q); return (b) => ({ S: { ...b.S, leads: a.rows.map(b.rec.toLead) }, n: { ...a.counts, '': a.all } }); };
+/** The numbers and lists of Home, worked out by the database, for everyone or only for this person. */
+export const readHome: Quick<HomeQuery> = async (ctx, { mine }) => {
+  const now = Date.now(), docs = Object.fromEntries(['', ...C.PRODUCTS].map((p) => [p, C.docsFor(null, p)]));
+  const [a, t, l] = await Promise.all([
+    read('home_page', ctx.sb.rpc('home_page', { ws: ctx.ws, p_mine: mine, p_day: dayOf(now), p_today: new Date(C.startDay(now)).toISOString(), p_month: new Date(C.monthStart(now)).toISOString(), p_docs: docs })) as Promise<Obj>,
+    tasksPage(ctx, { filter: mine ? 'mine' : 'open', skip: 0, take: 6 }), leadsPage(ctx, { status: '', skip: 0, take: 5 })]);
+  return (b) => ({ S: { ...b.S, ...taskRows(b, t), leads: l.rows.map(b.rec.toLead) },
+    n: { ...a, overdue: mine ? t.counts.late : t.counts.overdue, renewals: a.renewals.map((r: Obj) => b.rec.toDeal({ code: r.code, business: r.business, extra: { owner: r.owner } }, [], [], [], [r.funding])) } });
+};
+
+/** The fast first screen of Tasks, Leads and Home. `q`: the question (null: nothing to ask now). `n`: the numbers, `fresh`: they answer this question.
+ *  `failed`: not possible here, so the page waits for the old system, as before. */
+export function useQuickPage<T>(ctx: SyncCtx | null, q: T | null, ask: Quick<T>) {
+  const [base, setBase] = useState<Basics | null>(null);
+  const [got, setGot] = useState<{ make: (b: Basics) => { S: Obj; n: Obj }; key: string } | null>(null);
+  const [failed, setFailed] = useState(!ctx);
+  const key = q && !failed ? JSON.stringify(q) : '', on = !!key;
+  useEffect(() => {
+    if (!ctx || !on || base) return;
+    let live = true;   // a brand-new workspace is left to the old system, which sets it up
+    inTime(readBasics(ctx), 8000).then((b) => { if (live) { if (b.S.lenders.length || b.S.team.length > 1) setBase(b); else setFailed(true); } }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [ctx, on, base]);
+  useEffect(() => {
+    if (!ctx || !key) return;
+    let live = true;   // an answer to an older question is ignored
+    inTime(ask(ctx, JSON.parse(key)), 8000).then((make) => { if (live) setGot({ make, key }); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [ctx, key, ask]);
+  const a = useMemo(() => { if (!base || !got) return null; const { S, n } = got.make(base); return { crm: crmOf(S), n }; }, [base, got]);
+  return { crm: a?.crm ?? null, n: a?.n ?? null, fresh: !!got && got.key === key, failed };
+}
+/** The connection for the fast reads; null without a login. */
+export const useQuickCtx = (): SyncCtx | null => {
+  const session = useSession();
+  return useMemo(() => (session && session.memberId !== 'dev-no-auth' ? { sb: createClient(), ws: session.workspaceId, myMemberId: session.memberId, role: session.role, access: session.access } : null), [session]);
+};
+
 // ---------- the old system starts after the first rows, or after the deal ----------
 let open: () => void = () => {};
 const shown = new Promise<void>((r) => { open = r; });
 /** The fast list or deal is on screen, or will not come. */
 export const firstRowsShown = () => open();
 /** The pages that come first. */
-export const isFastPage = (path: string) => /^\/(deals(\/|$)|(submissions|offers|lenders|fit)\/?$)/.test(path);
+export const isFastPage = (path: string) => /^\/(deals(\/.*)?|home|tasks|leads|submissions|offers|lenders|fit)?$/.test(path);
 /** Waits for that, `ms` at most. */
 export const firstRows = (ms: number) => Promise.race([shown, new Promise<void>((r) => setTimeout(r, ms))]);
