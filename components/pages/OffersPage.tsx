@@ -1,11 +1,12 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useSession } from '@/components/auth/SessionProvider';
-import { canMoney } from '@/lib/crm/access';
+import { canMoney, canWrite } from '@/lib/crm/access';
+import { PER_PAGE, monthList, offerLines, pageOf, readOffers, stale, useQuickLending } from '@/lib/crm/quickLending';
 import { usePager, pager } from '@/components/crm/Pager';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useCrm, useWaiting } from '@/lib/crm/store';
+import { useWaiting, Waiting } from '@/lib/crm/store';
 import { Loading, PageHead, StBadge } from '@/components/crm/ui';
 import * as C from '@/lib/crm/calc';
 
@@ -43,37 +44,45 @@ export function OfferRow({ crm, d, o, withDeal }: { crm: any; d: any; o: any; wi
   );
 }
 
+// The page first shows one page of offers straight from the database (lib/crm/quickLending.ts); then it goes on with the old system's data.
 export function OffersPage() {
-  const ses = useSession();
-  const crm = useCrm();
-  const pg = usePager();
+  const session = useSession();
+  const pg = usePager(PER_PAGE);
   const [month, setMonth] = useState('');
+  const at = pageOf(pg), fast = useQuickLending(pg, at && { ...at, month }, readOffers);
+  const { old, crm, data } = fast;
   if (!crm) return <Loading />;
-  const S = crm.S as any;
-  const all = S.deals.filter((d: any) => !C.isArchived(d)).flatMap((d: any) => d.offers.map((o: any) => ({ d, o }))).filter((x: any) => !month || C.monthKey(x.o.date) === month)
+  const S = crm.S as any, loading = !old && !data;
+  const all = data ? offerLines(fast.base!, data.rows) : S.deals.filter((d: any) => !C.isArchived(d)).flatMap((d: any) => d.offers.map((o: any) => ({ d, o }))).filter((x: any) => !month || C.monthKey(x.o.date) === month)
     .sort((a: any, b: any) => (a.o.status === 'Pending' ? 0 : a.o.status === 'Revised' ? 2 : 1) - (b.o.status === 'Pending' ? 0 : b.o.status === 'Revised' ? 2 : 1) || b.o.date - a.o.date);
   // only offers on live deals count as waiting (not Funded, Not Approved, Offer Not Accepted, Killed...)
   const pend = all.filter((x: any) => x.o.status === 'Pending' && C.isOpen(S, x.d) && !x.d.funding);
+  const worth = data ? data.worth ?? 0 : pend.reduce((a: number, x: any) => a + (x.o.amount * x.o.points) / 100, 0);
+  const n = data ? data.total : all.length, months: string[] | null = old ? C.monthsOf(S) : data ? monthList(data) : null;
+  fast.keep(n);
+  const list = pager(pg, all, data ? n : undefined);
   return (
+    <Waiting.Provider value={!old}>
     <main className="view">
-      <PageHead crumb="Lending" title="Offers & funding"
-        sub={`${pend.length} offers waiting on a decision${canMoney(ses) ? `, worth ${C.money(pend.reduce((a: number, x: any) => a + (x.o.amount * x.o.points) / 100, 0))} in commission` : ''}.`} />
+      <PageHead crumb="Lending" title="Offers & funding" actions={old || !canWrite(session) ? null : <span className="mute" role="status">Getting ready…</span>}
+        sub={loading ? 'Loading…' : `${data ? data.waiting : pend.length} offers waiting on a decision${canMoney(session) ? `, worth ${C.money(worth)} in commission` : ''}.`} />
       <div className="filters">
         <select aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)}>
           <option value="">Month: all</option>
-          {C.monthsOf(S).map((k: string) => <option key={k} value={k}>{C.monthLabel(k)}</option>)}
+          {!months ? <>{month ? <option value={month}>{C.monthLabel(month)}</option> : null}<option disabled>Loading…</option></> : months.map((k: string) => <option key={k} value={k}>{C.monthLabel(k)}</option>)}
         </select>
       </div>
       <div className="tw">
         <table className="stack">
           <thead><tr><th>Deal</th><th>Lender</th><th className="num">Amount</th><th className="num">Factor</th><th className="num">Payback</th><th>Term</th><th className="num">Payment</th><th className="num mny">Commission</th><th>Status</th><th></th></tr></thead>
-          <tbody>
-            {all.length ? pager(pg, all).items.map(({ d, o }: any) => <OfferRow key={d.id + o.id} crm={crm} d={d} o={o} withDeal />)
-              : <tr><td colSpan={10} className="empty">No offers yet.</td></tr>}
+          <tbody {...stale(fast)}>
+            {all.length ? list.items.map(({ d, o }: any) => <OfferRow key={d.id + o.id} crm={crm} d={d} o={o} withDeal />)
+              : <tr><td colSpan={10} className="empty">{loading ? 'Loading…' : 'No offers yet.'}</td></tr>}
           </tbody>
         </table>
-        {pager(pg, all).bar}
+        {list.bar}
       </div>
     </main>
+    </Waiting.Provider>
   );
 }

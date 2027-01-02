@@ -2,7 +2,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { usePager, pager } from '@/components/crm/Pager';
 import { useState } from 'react';
-import { useCrm } from '@/lib/crm/store';
+import { canWrite } from '@/lib/crm/access';
+import { PER_PAGE, changeLines, pageOf, readLenders, stale, useQuickLending, type Totals } from '@/lib/crm/quickLending';
 import { useSession } from '@/components/auth/SessionProvider';
 import { Av, Loading, PageHead } from '@/components/crm/ui';
 import * as C from '@/lib/crm/calc';
@@ -13,11 +14,13 @@ type Tab = 'directory' | 'compare' | 'performance' | 'changes';
 const CHIPS: [string, string][] = [['all', 'All'], ['1', 'Stage 1'], ['2', 'Stage 2'], ['3', 'Stage 3'], ['4', 'Stage 4'], ['5', 'Stage 5'], ['6', 'Stage 6'], ['none', 'No stage'], ['inactive', 'Inactive']];
 // Lender groups: a separate filter row, combined with the stage chips above
 const GROUPS: [string, string][] = [['all', 'All lenders'], ['crm', 'CRM lenders'], ['b2', 'B2 lenders']];
+const FIRST = { skip: 0, take: PER_PAGE }, NONE: Totals = { n: 0, ap: 0, dec: 0, wait: 0, f: 0, v: 0 };
 const fdate = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
+// The page first shows the lenders, their totals and one page of changes straight from the database (lib/crm/quickLending.ts);
+// then it goes on with the old system's data.
 export function LendersPage() {
-  const crm = useCrm();
-  const pg = usePager();
+  const pg = usePager(PER_PAGE), pgPerf = usePager(PER_PAGE), pgLog = usePager(PER_PAGE);
   const me = useSession();
   const owner = me?.role === 'owner';
   const [tab, setTab] = useState<Tab>('directory');
@@ -25,17 +28,21 @@ export function LendersPage() {
   const [lenGroup, setLenGroup] = useState('all');
   const [q, setQ] = useState('');
   const [cmpProd, setCmpProd] = useState('');
+  const fast = useQuickLending(pgLog, tab === 'changes' ? pageOf(pgLog) : pageOf(pgLog) ?? FIRST, readLenders, true);
+  const { old, crm, data } = fast, wait = !old;
   if (!crm) return <Loading />;
-  const S = crm.S as any;
+  const S = crm.S as any, loading = !old && !data;
+  const logN = data ? data.count : loading ? 0 : S.glog.length;
+  if (!loading) fast.keep(logN);
 
   const tabs = (
     <div className="tabs">
-      {([['directory', 'Directory', S.lenders.length], ['compare', 'Compare credit boxes'], ['performance', 'Performance'], ['changes', 'Guideline changes', S.glog.length]] as [Tab, string, number?][]).map(([k, l, c]) => (
-        <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{c !== undefined ? <span className="c">{c}</span> : null}</button>
+      {([['directory', 'Directory', S.lenders.length], ['compare', 'Compare credit boxes'], ['performance', 'Performance'], ['changes', 'Guideline changes', logN]] as [Tab, string, number?][]).map(([k, l, c]) => (
+        <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{c !== undefined ? <span className="c">{loading && k === 'changes' ? '…' : c}</span> : null}</button>
       ))}
     </div>
   );
-  const addBtn = <button className="btn pri" data-act="new-lender">+ Add lender</button>;
+  const addBtn = <>{old || !canWrite(me) ? null : <span className="mute" role="status">Getting ready…</span>}<button className="btn pri" data-act="new-lender" disabled={wait}>+ Add lender</button></>;
   const lname = (id: string) => (S.lenders.find((l: any) => l.id === id) || { name: 'Unknown lender' }).name;
 
   if (tab === 'directory') {
@@ -62,11 +69,11 @@ export function LendersPage() {
             <thead><tr><th>Lender</th><th>Selected</th><th>Stage</th><th>Products</th><th className="num">Min rev.</th><th className="num">Min FICO</th><th className="num">Min TIB</th><th className="num">Positions</th><th className="num">Max NSF</th><th className="num">Subs / approved</th><th className="num">Points</th><th>Active</th><th></th></tr></thead>
             <tbody>
               {rows.length ? pager(pg, rows).items.map((l: any) => {
-                const subs = S.deals.flatMap((d: any) => d.subs.filter((s: any) => s.lender === l.id)), ap = subs.filter((s: any) => s.status === 'Approved').length;
+                const subs = data || loading ? [] : S.deals.flatMap((d: any) => d.subs.filter((s: any) => s.lender === l.id)), t = data ? data.totals[l.id] ?? NONE : { n: subs.length, ap: subs.filter((s: any) => s.status === 'Approved').length };
                 return (
                   <tr key={l.id} className="lk" data-act="edit-lender" data-id={l.id} title={'Open ' + l.name} style={l.active === false ? { opacity: 0.6 } : undefined}>
                     <td><div className="t1">{l.name}</div><div className="t2">{[l.contact, l.email || (l.portal ? 'Portal' : '')].filter(Boolean).join(' · ')}{l.inactiveWhy && l.active === false ? ' · ' + l.inactiveWhy : ''}</div></td>
-                    <td onClick={(e) => e.stopPropagation()}><button className={'check' + (l.b2 ? ' on' : '')} data-act="lender-b2" data-id={l.id} aria-label="B2 System" title={l.b2 ? 'B2 Selected — click to unselect' : 'Not in B2 — click to select'}>{l.b2 ? '✓' : ''}</button></td>
+                    <td onClick={(e) => e.stopPropagation()}><button className={'check' + (l.b2 ? ' on' : '')} data-act="lender-b2" disabled={wait} data-id={l.id} aria-label="B2 System" title={l.b2 ? 'B2 Selected — click to unselect' : 'Not in B2 — click to select'}>{l.b2 ? '✓' : ''}</button></td>
                     <td>{l.stage ? <span className="badge">Stage {l.stage}</span> : <span className="mute">None</span>}</td>
                     <td>{l.products.length ? l.products.map((p: string) => <span key={p} className="badge" style={{ margin: 1 }}>{p}</span>) : <span className="mute">None</span>}</td>
                     <td className="num">{l.minRev ? C.short(l.minRev) : 'none'}</td>
@@ -74,12 +81,12 @@ export function LendersPage() {
                     <td className="num">{l.minTib ? l.minTib + ' mo' : 'none'}</td>
                     <td className="num">{l.maxPos >= 99 ? (l.minPos || 0) + '+' : (l.minPos || 0) + ' to ' + l.maxPos}</td>
                     <td className="num">{l.maxNsf != null && l.maxNsf !== '' ? l.maxNsf : 'none'}</td>
-                    <td className="num">{subs.length} / {ap}</td>
+                    <td className="num">{loading ? '…' : <>{t.n} / {t.ap}</>}</td>
                     <td className="num" onClick={(e) => e.stopPropagation()}>{owner
-                      ? <span style={{ whiteSpace: 'nowrap' }}><input key={l.id + ':' + l.points} type="number" step="0.25" min="0" max="50" defaultValue={l.points ?? 0} data-act="lender-points" data-id={l.id} aria-label={'Points for ' + l.name} title="Type new points and press Enter or click away to save" style={{ width: 70, textAlign: 'right' }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />%</span>
+                      ? <span style={{ whiteSpace: 'nowrap' }}><input key={l.id + ':' + l.points} type="number" step="0.25" min="0" max="50" defaultValue={l.points ?? 0} data-act="lender-points" disabled={wait} data-id={l.id} aria-label={'Points for ' + l.name} title="Type new points and press Enter or click away to save" style={{ width: 70, textAlign: 'right' }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />%</span>
                       : <>{l.points ?? 0}%</>}</td>
-                    <td><button className={'check' + (l.active !== false ? ' on' : '')} data-act="lender-active" data-id={l.id} aria-label="Active">{l.active !== false ? '✓' : ''}</button></td>
-                    <td style={{ whiteSpace: 'nowrap' }}><button className="btn sm" data-act="edit-lender" data-id={l.id}>Open</button> <button className="btn sm ghost" data-act="del-lender" data-id={l.id} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--bad)' }} aria-label={'Delete ' + l.name}>✕</button></td>
+                    <td><button className={'check' + (l.active !== false ? ' on' : '')} data-act="lender-active" disabled={wait} data-id={l.id} aria-label="Active">{l.active !== false ? '✓' : ''}</button></td>
+                    <td style={{ whiteSpace: 'nowrap' }}><button className="btn sm" data-act="edit-lender" disabled={wait} data-id={l.id}>Open</button> <button className="btn sm ghost" data-act="del-lender" disabled={wait} data-id={l.id} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--bad)' }} aria-label={'Delete ' + l.name}>✕</button></td>
                   </tr>
                 );
               }) : <tr><td colSpan={13} className="empty">No lenders here.</td></tr>}
@@ -121,12 +128,14 @@ export function LendersPage() {
   }
 
   if (tab === 'performance') {
-    const rows = S.lenders.map((l: any) => {
+    const rows = loading ? [] : S.lenders.map((l: any) => {
+      if (data) { const t = data.totals[l.id] ?? NONE; return { l, ...t, c: t.c ?? 0 }; }
       const subs = S.deals.flatMap((d: any) => d.subs.filter((s: any) => s.lender === l.id));
       const ap = subs.filter((s: any) => s.status === 'Approved').length, dec = subs.filter((s: any) => s.status === 'Declined').length;
       const wait = subs.filter((s: any) => ['Submitted', 'In review'].includes(s.status)).length, fd = C.fundingRows(S).filter((d: any) => d.funding.lender === l.id); // every funding from this lender
       return { l, n: subs.length, ap, dec, wait, f: fd.length, v: fd.reduce((a: number, d: any) => a + d.funding.amount, 0), c: fd.reduce((a: number, d: any) => a + d.funding.commission, 0) };
     }).sort((a: any, b: any) => b.v - a.v);
+    const list = pager(pgPerf, rows);
     return (
       <main className="view">
         {head}
@@ -134,7 +143,7 @@ export function LendersPage() {
           <table className="stack">
             <thead><tr><th>Lender</th><th className="num">Submitted</th><th className="num">Approved</th><th className="num">Declined</th><th className="num">Waiting</th><th className="num">Approval rate</th><th className="num">Funded</th><th className="num">Volume</th><th className="num mny">Your commission</th></tr></thead>
             <tbody>
-              {rows.map((x: any) => (
+              {loading ? <tr><td colSpan={9} className="empty">Loading…</td></tr> : list.items.map((x: any) => (
                 <tr key={x.l.id}>
                   <td className="t1">{x.l.name}</td><td className="num">{x.n}</td><td className="num">{x.ap}</td><td className="num">{x.dec}</td><td className="num">{x.wait}</td>
                   <td className="num">{x.ap + x.dec ? Math.round((x.ap / (x.ap + x.dec)) * 100) + '%' : '—'}</td>
@@ -143,28 +152,31 @@ export function LendersPage() {
               ))}
             </tbody>
           </table>
+          {list.bar}
         </div>
       </main>
     );
   }
 
+  const log = data ? changeLines(fast.base!, data.changes) : loading ? [] : S.glog, list = pager<any>(pgLog, log, data ? logN : undefined);
   return (
     <main className="view">
       {head}
       <div className="tw">
         <table className="stack">
           <thead><tr><th>When</th><th>Lender</th><th>What changed</th><th>By</th></tr></thead>
-          <tbody>
-            {S.glog.length ? S.glog.map((g: any, i: number) => (
+          <tbody {...stale(fast)}>
+            {log.length ? list.items.map((g: any, i: number) => (
               <tr key={i}>
                 <td className="t2">{fdate(g.t)}</td>
                 <td className="t1">{lname(g.lender)}</td>
                 <td>{g.changes.map((c: any, j: number) => <div key={j}>{c[0]}: <s className="mute">{c[1]}</s> → <b>{c[2]}</b></div>)}</td>
                 <td><Av crm={crm} id={g.by} /></td>
               </tr>
-            )) : <tr><td colSpan={4} className="empty">No changes yet. Edits to lender guidelines show up here.</td></tr>}
+            )) : <tr><td colSpan={4} className="empty">{loading ? 'Loading…' : 'No changes yet. Edits to lender guidelines show up here.'}</td></tr>}
           </tbody>
         </table>
+        {list.bar}
       </div>
     </main>
   );
