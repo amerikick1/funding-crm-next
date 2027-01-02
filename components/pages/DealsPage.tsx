@@ -1,21 +1,26 @@
 'use client';
 import { usePager, pager } from '@/components/crm/Pager';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { SourceTags } from '@/components/crm/SourceTags';
 import * as C from '@/lib/crm/calc';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { setMine, timelineState, useCrm, useMine, type Deal } from '@/lib/crm/store';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { setMine, timelineState, useCrm, useMine, type Crm, type Deal } from '@/lib/crm/store';
+import { firstRowsShown, useQuickDeals } from '@/lib/crm/quick';
+import { createClient } from '@/lib/supabase/client';
+import { canWrite } from '@/lib/crm/access';
 import { TimelineNote } from '@/components/crm/TimelineNote';
 import { GmailBoard } from '@/components/crm/GmailBoard';
 import { useSession } from '@/components/auth/SessionProvider';
-import { Av, DocBar, Loading, Options, PageHead, PaperBadge, ScopeSeg, StageBadge, STAGE_COLOR } from '@/components/crm/ui';
+import { Av, DocBar, Loading, Options, PageHead, PaperBadge, ScopeSeg, StageBadge, STAGE_COLOR, dealHref } from '@/components/crm/ui';
 
 type Mode = 'list' | 'board' | 'funnel';
 const QUICK: [string, string][] = [['today', 'Created today'], ['docs', 'Missing documents'], ['stalled', 'Stalled'], ['lenders', 'With lenders'], ['offers', 'Offers waiting']];
 
 // Deals: list / board / funnel, owner-stage-product filters, search, quick filters, Owner/My view.
 // Rows and cards open the deal (data-go); board cards drag between stages (original drag handlers).
+// The list first shows one page straight from the database (lib/crm/quick.ts). Once the old system and the timeline are
+// here, the same table goes on with their data: same page, filters, order and place on the page.
 const NYD = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
 const dayNY = (ms: number) => NYD.format(new Date(ms));
 // quick date ranges → [from, to] as YYYY-MM-DD (New York)
@@ -30,9 +35,32 @@ function presetRange(k: string): [string, string] {
   return ['', ''];
 }
 
+// who funded the deal = the funder / lender of each funding (a lender saved only by name shows that name)
+const fundedBy = (S: any, d: any) => [...new Set(C.fundsOf(d).map((f: any) => (S.lenders.find((l: any) => l.id === f.lender) || { name: f.lender }).name).filter(Boolean))].join(', ');
+
+/** One line of the list. data-l: the column name, shown on a phone (as public/legacy/table-labels.js adds it). */
+export function DealRow({ crm, d, i, tlReady, onClick }: { crm: Crm; d: Deal; i: number; tlReady: boolean; onClick?: (e: MouseEvent) => void }) {
+  const { S, h } = crm, by = fundedBy(S, d);
+  return (
+    <tr className="lk" data-go={'deal-' + d.id} onClick={onClick}>
+      <td className="t2" data-l="#">{i + 1}</td>
+      <td data-l="Deal"><div className="t1">{d.business}{((d as any).tags || []).map((t: string) => <span key={t} style={{ background: 'var(--accent-soft, #e0ecff)', color: 'var(--accent, #2563eb)', padding: '1px 7px', borderRadius: 999, marginLeft: 4, fontSize: 11, fontWeight: 600 }}>{t}</span>)}<SourceTags d={d} /></div><div className="t2">{d.id} · {d.industry} · {[d.city, d.state].filter(Boolean).join(', ')}</div></td>
+      <td data-l="Stage"><StageBadge crm={crm} id={d.stage} /></td>
+      <td data-l="Paper"><PaperBadge crm={crm} d={d} /></td>
+      <td data-l="Product">{d.product}</td>
+      <td className="num" data-l="Amount"><b>{C.amountText(d)}</b><div className="t2">{Math.round(h.stage(d.stage).prob * 100)}%</div></td>
+      <td data-l="File"><DocBar crm={crm} d={d} /></td>
+      <td className="num mny" data-l="Est. comm.">{h.money(h.estComm(d))}<div className="t2">{d.funding ? 'earned' : 'estimate'}</div></td>
+      <td data-l="Owner"><span className="row" style={{ flexWrap: 'nowrap' }}><Av crm={crm} id={d.owner} /><span className="t2">{h.user(d.owner).name.split(' ')[0]}</span></span>{by ? <div className="t2">funder: {by}</div> : null}</td>
+      <td className="t2" data-l="Last activity">{tlReady ? h.ago(h.last(d)) : '…'}</td>
+    </tr>
+  );
+}
+
 export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initialMode?: Mode; initialProduct?: string }) {
-  const crm = useCrm();
-  const pg = usePager();
+  const old = useCrm();   // the old system, once it is here
+  const router = useRouter();
+  const pg = usePager(20);
   const mine = useMine();
   const session = useSession();
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -50,7 +78,25 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
   const [dateBy, setDateBy] = useState<'created' | 'activity' | 'funded'>('created');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+
+  const tlReady = timelineState() === 'ready', settled = !!old && timelineState() !== 'loading';   // if the timeline cannot be loaded, the page is as before
+  // these need more than one page of deals, so they wait for the old system's data
+  const needsOld = mode !== 'list' || !!month || quick === 'docs' || quick === 'stalled' || (dateBy !== 'created' && !!(from || to)) || !pg.st.size;
+  const ctx = useMemo(() => (session && session.memberId !== 'dev-no-auth' ? { sb: createClient(), ws: session.workspaceId, myMemberId: session.memberId, role: session.role, access: session.access } : null), [session]);
+  const fast = useQuickDeals(ctx, settled || needsOld ? null : (me) => {
+    const only = quick === 'lenders' ? ['SUB', 'REV'] : quick === 'offers' ? ['OFR'] : null;
+    return { owner: mine ? me : owner === me && !ownerPicked ? '' : owner, stages: stageF ? (only ? only.filter((s) => s === stageF) : [stageF]) : only, product, search: q, from, to,
+      since: quick === 'today' ? new Date(C.startDay(Date.now())).toISOString() : '', skip: pg.st.p * pg.st.size, take: pg.st.size };
+  });
+  const isFast = !settled && !needsOld && !fast.failed && !!fast.deals;
+  useEffect(() => { if (isFast || needsOld || fast.failed) firstRowsShown(); }, [isFast, needsOld, fast.failed]);
+  // while the database does the filtering, another filter starts on page 1
+  const filters = JSON.stringify([mode, mine, owner, stageF, product, q, quick, month, dateBy, from, to]), [seen, setSeen] = useState(filters), [wasFast, setWasFast] = useState(false);
+  if (seen !== filters) { setSeen(filters); if (!settled && pg.st.p) pg.set({ ...pg.st, p: 0 }); }
+
+  const crm = isFast ? fast.crm : old ?? fast.crm;
   if (!crm) return <Loading />;
+  const loading = !isFast && !old;   // the filters are here, the data for this choice is not yet
   const { S, h, c } = crm;
   const me = S.settings.user;
 
@@ -71,9 +117,15 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
   if (quick === 'stalled') rows = rows.filter(h.stalled);
   if (quick === 'lenders') rows = rows.filter(d => ['SUB', 'REV'].includes(d.stage));
   if (quick === 'offers') rows = rows.filter(d => d.stage === 'OFR');
-  const tlReady = timelineState() === 'ready', waiting = !tlReady && (quick === 'stalled' || (dateBy === 'activity' && !!(from || to)));
+  const waiting = !!old && !tlReady && (quick === 'stalled' || (dateBy === 'activity' && !!(from || to)));
   if (waiting) rows = [];   // these two need the timeline: say so instead of showing a wrong list
-  rows = [...rows].sort((a, b) => h.last(b) - h.last(a));
+  rows = isFast ? fast.deals! : [...rows].sort((a, b) => h.last(b) - h.last(a));
+  // the switch to the old system's data keeps the page, also when a new deal arrived meanwhile
+  if (wasFast !== isFast) { setWasFast(isFast); if (settled && !needsOld && pg.st.p && pg.st.n !== rows.length) pg.set({ ...pg.st, n: rows.length }); }
+  const lastPage = Math.max(0, Math.ceil(fast.total / pg.st.size) - 1);
+  if (isFast && fast.fresh && pg.st.p > lastPage) pg.set({ ...pg.st, p: lastPage });   // the page asked for is gone
+  const list = pager(pg, rows, isFast ? fast.total : undefined);
+  const openDeal = old ? undefined : (id: string) => (e: MouseEvent) => { if (!(e.target as Element).closest('a,button,select,input')) router.push(dealHref(id)); };   // later the old system does this (data-go)
 
   const head = (
     <>
@@ -81,12 +133,12 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
         crumb="Pipeline"
         title="Deals"
         sub="Track pipeline value, stage progress and owner coverage."
-        actions={<><button className="btn" data-act="export-csv">Export CSV</button><button className="btn pri" data-act="new-deal">+ New deal</button></>}
+        actions={<>{old || !canWrite(session) ? null : <span className="mute" role="status">Getting ready…</span>}<button className="btn" data-act="export-csv" disabled={!old}>Export CSV</button><button className="btn pri" data-act="new-deal" disabled={!old}>+ New deal</button></>}
         extra={<ScopeSeg crm={crm} mine={mine} onChange={v => { setMine(v); if (!v && owner === me) setOwner(''); }} />}
       />
       <div className="filters">
         <div className="seg">
-          <button className={mode === 'list' ? 'on' : ''} onClick={() => setMode('list')}>List · {S.deals.length}</button>
+          <button className={mode === 'list' ? 'on' : ''} onClick={() => setMode('list')}>List · {isFast || loading ? fast.all : S.deals.length}</button>
           <button className={mode === 'board' ? 'on' : ''} onClick={() => setMode('board')}>Board</button>
           <button className={mode === 'funnel' ? 'on' : ''} onClick={() => setMode('funnel')}>Funnel</button>
         </div>
@@ -104,7 +156,7 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
         </select>
         <select aria-label="Month" value={month} onChange={e => setMonth(e.target.value)}>
           <option value="">Month: all</option>
-          {C.monthsOf(S).map((k: string) => <option key={k} value={k}>{C.monthLabel(k)}</option>)}
+          {old ? C.monthsOf(old.S).map((k: string) => <option key={k} value={k}>{C.monthLabel(k)}</option>) : <>{month ? <option value={month}>{C.monthLabel(month)}</option> : null}<option disabled>Loading…</option></>}
         </select>
         <span className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           <select aria-label="Date type" value={dateBy} onChange={e => setDateBy(e.target.value as any)}>
@@ -128,8 +180,7 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
     </>
   );
 
-  // who funded the deal = the funder / lender of each funding (a lender saved only by name shows that name)
-  const fundedBy = (d: any) => [...new Set(C.fundsOf(d).map((f: any) => (S.lenders.find((l: any) => l.id === f.lender) || { name: f.lender }).name).filter(Boolean))].join(', ');
+  if (loading && mode !== 'list') return <main className="view">{head}<p className="mute" role="status">Loading…</p></main>;
   if (mode === 'board') {
     const cols = S.stages.filter((s: any) => s.type !== 'lost' || ['ONA', 'NAP', 'KIF'].includes(s.id));
     return (
@@ -146,7 +197,7 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
                     <div className="t1">{d.business}{((d as any).tags || []).map((t: string) => <span key={t} style={{ background: 'var(--accent-soft, #e0ecff)', color: 'var(--accent, #2563eb)', padding: '1px 7px', borderRadius: 999, marginLeft: 4, fontSize: 11, fontWeight: 600 }}>{t}</span>)}</div>
                     <div className="t2">{d.id} · {d.product}</div>
                     <div className="row"><b>{C.amountText(d)}</b><Av crm={crm} id={d.owner} /></div>
-                    {fundedBy(d) ? <div className="t2">Funder: {fundedBy(d)}</div> : null}
+                    {fundedBy(S, d) ? <div className="t2">Funder: {fundedBy(S, d)}</div> : null}
                     {h.open(d) && h.missing(d).length && h.sIdx(d.stage) >= 2 ? <div className="t2" style={{ color: 'var(--warn)' }}>{h.missing(d).length} docs missing</div> : null}
                   </div>
                 ))}
@@ -191,26 +242,14 @@ export function DealsPage({ initialMode = 'list', initialProduct = '' }: { initi
       <div className="tw">
         <table className="stack">
           <thead><tr><th>#</th><th>Deal</th><th>Stage</th><th>Paper</th><th>Product</th><th className="num">Amount</th><th>File</th><th className="num mny">Est. comm.</th><th>Owner</th><th>Last activity</th></tr></thead>
-          <tbody>
-            {rows.length ? pager(pg, rows).items.map((d, i) => (
-              <tr key={d.id} className="lk" data-go={'deal-' + d.id}>
-                <td className="t2">{i + 1}</td>
-                <td><div className="t1">{d.business}{((d as any).tags || []).map((t: string) => <span key={t} style={{ background: 'var(--accent-soft, #e0ecff)', color: 'var(--accent, #2563eb)', padding: '1px 7px', borderRadius: 999, marginLeft: 4, fontSize: 11, fontWeight: 600 }}>{t}</span>)}<SourceTags d={d} /></div><div className="t2">{d.id} · {d.industry} · {[d.city, d.state].filter(Boolean).join(', ')}</div></td>
-                <td><StageBadge crm={crm} id={d.stage} /></td>
-                <td><PaperBadge crm={crm} d={d} /></td>
-                <td>{d.product}</td>
-                <td className="num"><b>{C.amountText(d)}</b><div className="t2">{Math.round(h.stage(d.stage).prob * 100)}%</div></td>
-                <td><DocBar crm={crm} d={d} /></td>
-                <td className="num mny">{h.money(h.estComm(d))}<div className="t2">{d.funding ? 'earned' : 'estimate'}</div></td>
-                <td><span className="row" style={{ flexWrap: 'nowrap' }}><Av crm={crm} id={d.owner} /><span className="t2">{h.user(d.owner).name.split(' ')[0]}</span></span>{fundedBy(d) ? <div className="t2">funder: {fundedBy(d)}</div> : null}</td>
-                <td className="t2">{tlReady ? h.ago(h.last(d)) : '…'}</td>
-              </tr>
-            )) : <tr><td colSpan={10} className="empty">{waiting ? <TimelineNote /> : 'No deals match these filters.'}</td></tr>}
+          <tbody aria-busy={isFast && !fast.fresh} style={isFast && !fast.fresh ? { opacity: 0.5 } : undefined}>
+            {rows.length ? list.items.map((d, i) => <DealRow key={d.id} crm={crm} d={d} i={i} tlReady={isFast || tlReady} onClick={openDeal?.(d.id)} />)
+              : <tr><td colSpan={10} className="empty">{loading ? 'Loading…' : waiting ? <TimelineNote /> : 'No deals match these filters.'}</td></tr>}
           </tbody>
         </table>
-        {pager(pg, rows).bar}
+        {list.bar}
       </div>
-      {session?.role === 'owner' ? <GmailBoard /> : null}
+      {old && session?.role === 'owner' ? <GmailBoard /> : null}
     </main>
   );
 }

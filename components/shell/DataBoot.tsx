@@ -5,10 +5,12 @@ import { createSample } from '@/lib/crm/sample';
 import { sendHook } from '@/lib/crm/hooks';
 import { useEffect, useRef, useState } from 'react';
 import { preload } from 'react-dom';
+import { usePathname } from 'next/navigation';
 import Script from 'next/script';
 import { createClient } from '@/lib/supabase/client';
 import { useSession } from '@/components/auth/SessionProvider';
 import { addTimeline, createSync, load, readTimeline, type Newest, type SyncStatus } from '@/lib/crm/sync';
+import { firstRows, firstRowsShown } from '@/lib/crm/quick';
 import { cleanUpsWaiting, followTimeline, type Timeline } from '@/lib/crm/timeline';
 
 const BUILD_V = process.env.NEXT_PUBLIC_BUILD || 'b20261230a';
@@ -21,6 +23,7 @@ declare global {
 // Loads the workspace from Supabase, hands it to the CRM engine, and saves every change back.
 // The engine script is downloaded early but only starts once the data is here, so nothing is ever read from or
 // written to browser storage. Deal timelines follow in the background (lib/crm/timeline.ts).
+// On the Deals list all of this waits for the first rows, which come straight from the database (lib/crm/quick.ts).
 // A brand-new workspace gets the CRM's starting data imported once, by the owner.
 export function DataBoot() {
   const session = useSession()!;
@@ -29,7 +32,10 @@ export function DataBoot() {
   const [error, setError] = useState('');
   const [tl, setTl] = useState<Timeline['state']>('ready');
   const started = useRef(false);
-  preload(ENGINE, { as: 'script' });
+  const path = usePathname();
+  const [held, setHeld] = useState(path === '/deals' && session.memberId !== 'dev-no-auth');
+  if (!held) preload(ENGINE, { as: 'script' });
+  useEffect(() => { if (path !== '/deals') firstRowsShown(); }, [path]);   // left the Deals list: no reason to wait
 
   useEffect(() => {
     if (started.current) return;
@@ -47,6 +53,7 @@ export function DataBoot() {
     if (session.memberId === 'dev-no-auth') { loadSeed().then(() => setPhase('ready')); return; } // TEMPORARY: no login, browser storage
     (async () => {
       try {
+        if (location.pathname === '/deals') { await firstRows(5000); setHeld(false); }
         const sb = createClient();
         const ctx = { sb, ws: session.workspaceId, myMemberId: session.memberId, role: session.role, access: session.access };
         let [{ S, initialized, maps, timeline }, floorRes] = await Promise.all([load(ctx), sb.rpc('crm_code_floor', { ws: session.workspaceId })]);

@@ -105,13 +105,19 @@ function Bell() {
   );
 }
 
+// saving needs the old system: grey until it is there
+function NewDeal() {
+  const ready = !!useCrm();
+  return <button className="btn pri" data-act="new-deal" disabled={!ready} title={ready ? undefined : 'Getting ready…'}>+ New deal</button>;
+}
+
 export function Topbar() {
   return (
     <header className="top">
       <Search />
       <Bell />
       <button className="btn" data-act="copilot" style={{ color: 'var(--acc)' }}>✦ Copilot</button>
-      <button className="btn pri" data-act="new-deal">+ New deal</button>
+      <NewDeal />
       <span style={{ flex: 1 }} aria-hidden />
       <Me />
     </header>

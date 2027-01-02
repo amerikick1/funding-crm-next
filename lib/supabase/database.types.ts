@@ -2465,6 +2465,21 @@ export type Database = {
     Functions: {
       crm_clear_uninitialized: { Args: { ws: string }; Returns: undefined }
       crm_code_floor: { Args: { ws: string }; Returns: Json }
+      deals_page: {
+        Args: {
+          ws: string
+          p_owner?: string
+          p_stages?: string[]
+          p_product?: string
+          p_search?: string
+          p_from?: string
+          p_to?: string
+          p_since?: string
+          p_skip?: number
+          p_take?: number
+        }
+        Returns: Json
+      }
       jotform_ingest: {
         Args: { p_row: Json; p_secret: string }
         Returns: undefined
