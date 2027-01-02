@@ -82,7 +82,7 @@ export async function POST(req: Request) {
   const { data: ws } = await sb.from('workspaces').select('id').order('created_at').limit(1).single();
   if (!ws) return reply('no workspace', 503);
   // Website survey (not FB): also add a row to the "Web Leads" tab of the "Allstate Leads — Web & Facebook" sheet, like Zapier
-  // did before 12/29, and post an alert to Slack #funding-doctors (Alex, 1/2/27). A Google or Slack problem never stops the lead.
+  // did before 12/29, and post an alert to Slack #meta-leads (Alex, 1/2/27). A Google or Slack problem never stops the lead.
   const notify = async (code: string, again: boolean) => {
     if (source === 'FB Leads') return;
     try {
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
     const text = [`:globe_with_meridians: *${again ? 'Website survey again' : 'New website lead'}* ${code}: ${name}`,
       [phone, email].filter(Boolean).join(' · '),
       [capital && `Needs ${capital}`, revenue && `Revenue ${revenue}`, tib && `In business ${tib}`, creditScore && `Credit ${creditScore}`, purpose].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
-    await sendSlack(sb, ws.id, text).catch(() => false);
+    await sendSlack(sb, ws.id, text, 'slack_leads').catch(() => false); // #meta-leads (Alex, 1/2/27)
   };
 
   // Same person again within 30 days: add the answers to the existing lead.
