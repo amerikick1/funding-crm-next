@@ -1,8 +1,9 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { pager, usePager } from '@/components/crm/Pager';
 import { useCrm, type Task } from '@/lib/crm/store';
+import { firstRowsShown, readTasks, useQuickCtx, useQuickPage } from '@/lib/crm/quick';
 import { Av, Loading, PageHead } from '@/components/crm/ui';
 
 const FILTERS: [string, string][] = [['mine', 'My tasks'], ['open', 'All open'], ['overdue', 'Overdue'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['done', 'Done'], ['closed', 'Closed deals']];
@@ -10,12 +11,18 @@ const TASK_STATUSES = ['Pending', 'Started', 'Completed', 'Approved'] as const;
 const TASK_ST_COLOR: Record<string, string> = { Pending: '#e67e22', Started: '#3498db', Completed: '#27ae60', Approved: '#8e44ad' };
 function tStatus(t: Task) { if (t.status && (TASK_STATUSES as readonly string[]).includes(t.status)) return t.status; return t.done ? 'Completed' : 'Pending'; }
 
+// The page first shows one page of tasks straight from the database (lib/crm/quick.ts). Selecting and everything that saves waits for
+// the old system; then the same list goes on with its data: same filter, page and place on the page.
 export function TasksPage() {
-  const crm = useCrm();
+  const old = useCrm(), wait = !old;
   const [taskF, setTaskF] = useState('mine');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [cleaning, setCleaning] = useState(false);
-  const pg = usePager();
+  const pg = usePager(20);
+  const fast = useQuickPage(useQuickCtx(), old || !pg.st.size ? null : { filter: taskF, skip: pg.st.p * pg.st.size, take: pg.st.size }, readTasks);   // "All" per page waits for the old system
+  const isFast = wait && !!pg.st.size && !fast.failed && !!fast.crm, [wasFast, setWasFast] = useState(false);
+  useEffect(() => { if (isFast || fast.failed) firstRowsShown(); }, [isFast, fast.failed]);
+  const crm = old ?? fast.crm;
   if (!crm) return <Loading />;
   const { S, h, c } = crm;
   const today = h.startDay(Date.now());
@@ -29,7 +36,12 @@ export function TasksPage() {
     done: t => t.done,
     closed: t => { const d = t.deal && h.deal(t.deal); return !!d && closedStages.has(d.stage); },
   };
-  const rows = S.tasks.filter(groups[taskF]).sort((a: Task, b: Task) => a.due.localeCompare(b.due));
+  const count = (k: string): number => (old ? S.tasks.filter(groups[k]).length : fast.n![k]);
+  const rows: Task[] = old ? S.tasks.filter(groups[taskF]).sort((a: Task, b: Task) => a.due.localeCompare(b.due)) : isFast ? S.tasks : [];
+  // the switch to the old system's data keeps the page, also when the number of tasks changed meanwhile
+  if (wasFast !== isFast) { setWasFast(isFast); if (old && pg.st.p && pg.st.n !== rows.length) pg.set({ ...pg.st, n: rows.length }); }
+  const lastPage = Math.max(0, Math.ceil(count(taskF) / (pg.st.size || 1)) - 1);
+  if (isFast && fast.fresh && pg.st.p > lastPage) pg.set({ ...pg.st, p: lastPage });   // the page asked for is gone
 
   const cleanupClosed = async () => {
     if (!confirm('Delete all tasks linked to Funded, Declined and Withdrawn deals from the database? This cannot be undone.')) return;
@@ -75,22 +87,23 @@ export function TasksPage() {
   return (
     <main className="view">
       <PageHead crumb="Work" title="Tasks" sub="Follow-ups for you and the team." actions={<>
-        <button className="btn" style={{ color: 'var(--bad)' }} onClick={cleanupClosed} disabled={cleaning}>{cleaning ? 'Cleaning…' : 'Clean up closed deals'}</button>
+        {wait ? <span className="mute" role="status">Getting ready…</span> : null}
+        <button className="btn" style={{ color: 'var(--bad)' }} onClick={cleanupClosed} disabled={wait || cleaning}>{cleaning ? 'Cleaning…' : 'Clean up closed deals'}</button>
         {selected.size > 0 && <button className="btn" style={{ color: 'var(--bad)' }} onClick={deleteSelected}>Delete selected ({selected.size})</button>}
-        <button className="btn pri" data-act="new-task">+ New task</button>
+        <button className="btn pri" data-act="new-task" disabled={wait}>+ New task</button>
       </>} />
       <div className="filters">
         {FILTERS.map(([k, l]) => (
-          <button key={k} className={'chip' + (taskF === k ? ' on' : '')} onClick={() => { setTaskF(k); setSelected(new Set()); }}>{l} · {S.tasks.filter(groups[k]).length}</button>
+          <button key={k} className={'chip' + (taskF === k ? ' on' : '')} onClick={() => { setTaskF(k); setSelected(new Set()); if (wait && pg.st.p) pg.set({ ...pg.st, p: 0 }); }}>{l} · {count(k)}</button>
         ))}
       </div>
       {(() => {
-        const pp = pager(pg, rows);
+        const pp = pager(pg, rows, isFast ? count(taskF) : undefined), busy = isFast && !fast.fresh;
         return <>
-          <div className="card list">
+          <div className="card list" aria-busy={busy || undefined} style={busy ? { opacity: 0.5 } : undefined}>
             {rows.length ? <>
               <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button className={'check' + (allChecked ? ' on' : '')} onClick={selectAll} aria-label="Select all">{allChecked ? '✓' : ''}</button>
+                <button className={'check' + (allChecked ? ' on' : '')} onClick={selectAll} disabled={wait} aria-label="Select all">{allChecked ? '✓' : ''}</button>
                 <span className="t2">{selected.size ? `${selected.size} selected` : 'Select all'}</span>
               </div>
               {pp.items.map((t: Task) => {
@@ -99,7 +112,7 @@ export function TasksPage() {
                 const st = tStatus(t), stc = TASK_ST_COLOR[st];
                 return (
                   <div key={t.id}>
-                    <button className={'check' + (checked ? ' on' : '')} onClick={() => toggle(t.id)} aria-label="Select">{checked ? '✓' : ''}</button>
+                    <button className={'check' + (checked ? ' on' : '')} onClick={() => toggle(t.id)} disabled={wait} aria-label="Select">{checked ? '✓' : ''}</button>
                     <div style={{ flex: 1 }}>
                       <div className="t1" style={st === 'Completed' || st === 'Approved' ? { textDecoration: 'line-through', color: 'var(--mute)' } : undefined}>{t.title}</div>
                       <div className="t2">
@@ -107,16 +120,16 @@ export function TasksPage() {
                         <span style={late ? { color: 'var(--bad)', fontWeight: 600 } : undefined}>{due < today + c.DAY && due >= today ? 'Today' : h.fdate(due)}</span>
                       </div>
                     </div>
-                    <select value={st} onChange={e => { t.status = e.target.value; t.done = e.target.value === 'Completed' || e.target.value === 'Approved'; if (t.done && d) (h as any).log?.(d, 'Task', e.target.value + ': ' + t.title); crm.render(); }} style={{ border: `1px solid ${stc}`, color: stc, background: 'transparent', borderRadius: 4, padding: '2px 6px', fontSize: 12, cursor: 'pointer' }}>
+                    <select value={st} disabled={wait} onChange={e => { t.status = e.target.value; t.done = e.target.value === 'Completed' || e.target.value === 'Approved'; if (t.done && d) (h as any).log?.(d, 'Task', e.target.value + ': ' + t.title); crm.render(); }} style={{ border: `1px solid ${stc}`, color: stc, background: 'transparent', borderRadius: 4, padding: '2px 6px', fontSize: 12, cursor: 'pointer' }}>
                       {TASK_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                     </select>
                     <Av crm={crm} id={t.owner} />
-                    <button className="btn sm ghost" data-act="edit-task" data-id={t.id} aria-label="Edit task">✎</button>
-                    <button className="btn sm ghost" onClick={() => deleteOne(t.id)} aria-label="Delete task">✕</button>
+                    <button className="btn sm ghost" data-act="edit-task" disabled={wait} data-id={t.id} aria-label="Edit task">✎</button>
+                    <button className="btn sm ghost" onClick={() => deleteOne(t.id)} disabled={wait} aria-label="Delete task">✕</button>
                   </div>
                 );
               })}
-            </> : <p className="empty">Nothing here.</p>}
+            </> : <p className="empty">{wait && !isFast ? 'Loading…' : 'Nothing here.'}</p>}
           </div>
           {pp.bar}
         </>;

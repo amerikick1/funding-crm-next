@@ -2480,6 +2480,18 @@ export type Database = {
         }
         Returns: Json
       }
+      home_page: {
+        Args: { ws: string; p_day: string; p_today: string; p_month: string; p_docs: Json; p_mine?: boolean }
+        Returns: Json
+      }
+      leads_page: {
+        Args: { ws: string; p_status?: string; p_skip?: number; p_take?: number }
+        Returns: Json
+      }
+      tasks_page: {
+        Args: { ws: string; p_day: string; p_filter?: string; p_skip?: number; p_take?: number }
+        Returns: Json
+      }
       jotform_ingest: {
         Args: { p_row: Json; p_secret: string }
         Returns: undefined

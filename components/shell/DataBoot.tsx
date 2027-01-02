@@ -23,7 +23,7 @@ declare global {
 // Loads the workspace from Supabase, hands it to the CRM engine, and saves every change back.
 // The engine script is downloaded early but only starts once the data is here, so nothing is ever read from or
 // written to browser storage. Deal timelines follow in the background (lib/crm/timeline.ts).
-// On the Deals list and on a deal all of this waits for the first rows or that deal, which come straight from the database (lib/crm/quick.ts).
+// On Home, Tasks, Leads, the Deals list and a deal all of this waits for the first rows or that deal, which come straight from the database (lib/crm/quick.ts).
 // A brand-new workspace gets the CRM's starting data imported once, by the owner.
 export function DataBoot() {
   const session = useSession()!;
