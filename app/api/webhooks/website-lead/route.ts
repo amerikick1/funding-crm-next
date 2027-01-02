@@ -87,7 +87,7 @@ export async function POST(req: Request) {
     if (source === 'FB Leads') return;
     try {
       const { token } = await workspaceToken(sb, ws.id);
-      const ts = pick(body, 'Entry Date') || new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const ts = new Date().toLocaleString('sv-SE', { timeZone: 'America/New_York' }); // New York time, e.g. 2027-01-02 01:34:58 (Alex, 1/2/27)
       const row = [ts, first, last, phone, email, companyType, checking, tib, revenue, capital, purpose, creditScore];
       const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${WEB_LEADS_SHEET}/values/${encodeURIComponent("'Web Leads'!A:L")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
         { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ values: [row] }), signal: AbortSignal.timeout(10_000) });
