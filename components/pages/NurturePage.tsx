@@ -10,6 +10,8 @@ import { PageHead } from '@/components/crm/ui';
 import { EmailWorkflowPage } from './EmailWorkflowPage';
 import { NurtureFill } from '@/components/crm/NurtureFill';
 
+/** Stage sequences that nobody joins by themselves. */
+const BY_HAND = new Set(['missed_payments', 'no_application']);
 const Spin = () => <span className="spinner" />;
 async function call(action: string, extra: any = {}) {
   const r = await fetch('/api/nurture', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...extra }) });
@@ -49,15 +51,21 @@ export function NurturePage({ seq }: { seq: 'offer' | 'statements' | 'renewal' |
     try { const m = await fn(); if (m) setMsg(m); await load(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(''); }
   };
   const s = data?.stats?.[folder || seq];
+  // how many emails and on which days, from the sender's own list; nothing until it is loaded
+  const plan = !folder ? ' The number of emails depends on the stage.' : data?.plans?.[folder] ? ' ' + data.plans[folder] : '';
+  // Approve starts the Email Workflow only; stage emails follow the On/Off switch (lib/nurture/stages.ts enrollStages)
+  const approve = !SG ? 'New people get nothing before you press Approve. People who were already started continue when sequence emails are ON.'
+    : BY_HAND.has(grp) ? 'Nothing is sent before you press Approve.'
+      : `When sequence emails are ON, emails start by themselves, without Approve. ${folder ? 'The Email Workflow below starts' : 'The Email Workflow of a stage starts'} only after you press Approve.`;
   const seqCount = (k: string) => data?.seqCounts?.[k] ?? 0;
 
   return (
     <main className="view" style={{ maxWidth: 'none' }}>
       <PageHead crumb={<><Link href="/nurture">Nurture Sequence</Link> / {SG ? (stageName || 'Stage emails') : ST ? 'Get bank statements' : RN ? 'Renewal follow-up' : 'Offer follow-up'}</>} title={SG ? (stageName || 'Stage emails (5 automations)') : ST ? 'Get bank statements' : RN ? 'Renewal follow-up' : 'Offer follow-up'}
-        sub={SG ? 'Deals join by themselves when they reach a stage and leave when they move on. 7 emails on workdays 1, 3, 5, 7, 9, 11 and 14. Nothing is sent before you press Approve.'
-          : ST ? 'Merchants we need bank statements from. They leave when statements arrive or the deal moves on. 7 emails on workdays 1, 3, 5, 7, 9, 11 and 14. Nothing is sent before you press Approve.'
-          : RN ? 'Funded merchants who reached their renewal date (50% of the term) join by themselves and leave when they renew. 7 emails on workdays 1, 3, 5, 7, 9, 11 and 14. Nothing is sent before you press Approve.'
-          : 'Merchants who had an offer but did not fund. They leave when the deal moves to another stage. 7 emails on workdays 1, 3, 5, 7, 9, 11 and 14. Nothing is sent before you press Approve.'}
+        sub={SG ? `${BY_HAND.has(grp) ? 'People do not join by themselves.' : 'Deals join by themselves when they reach a stage and leave when they move on.'}${plan} ${approve}`
+          : ST ? `Merchants we need bank statements from. They leave when statements arrive or the deal moves on.${plan} ${approve}`
+          : RN ? `Funded merchants who reached their renewal date (50% of the term) join by themselves and leave when they renew.${plan} ${approve}`
+          : `Merchants who had an offer but did not fund. They leave when the deal moves to another stage.${plan} ${approve}`}
         actions={SG ? <button className="btn sm" disabled={!!busy} onClick={() => run('Checking stages…', async () => {
           const r = await call('import', { sequence: 'stages' });
           return `Checked: ${r.added} added${r.stopped ? `, ${r.stopped} stopped (deal moved on)` : ''}, ${r.skipped.length} skipped${r.skipped.length ? ': ' + r.skipped.slice(0, 5).map((x: any) => `${x.code} (${x.why})`).join('; ') : ''}. Nothing was sent.`;

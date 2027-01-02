@@ -9,10 +9,10 @@ import { getMails, listIds } from '@/lib/google/jotform';
 import { readNurtureSheet, type SheetMerchant } from './sheet';
 import { STMT_STEPS, hasApplication, importStatements, statementsArrived, writeStatements } from './statements';
 import { addDays, isWeekend, statementSchedule } from './schedule';
-import { recoverSending } from '@/lib/jobs/recover';
+import { NO_EMAIL, REFUSED, recoverSending } from '@/lib/jobs/recover';
 import { RENEW_STEPS, renewalStop } from '@/lib/crm/renewalSequence';
 import { writeRenewal } from './renewal';
-import { enrollStages, isStageSeq, stageEmails, stageSchedule, stageSeq, stageStop } from './stages';
+import { STAGE_KEYS, enrollStages, isStageSeq, stageEmails, stageSchedule, stageSeq, stageStop } from './stages';
 import { LENDER_OUTREACH_KEY, LENDER_OUTREACH_STEPS, lenderEmailsFor } from '@/lib/nurture/lenderOutreach';
 import { sequence as templateSequence, personalize } from '@/lib/nurture/templates';
 import { savedFill } from '@/lib/workflows/personal';
@@ -48,6 +48,15 @@ const SIGN = 'Thanks,\nAlex'; // the HTML card adds the full signature (Alex Dav
 /** Sequence 1 (offer follow-up, 6 emails / 14 days) or Sequence 2 (get bank statements, 8 emails / 4 weeks). */
 export const stepsOf = (m: any) => (m?.sequence === 'statements' ? STMT_STEPS : m?.sequence === 'renewal' ? RENEW_STEPS : m?.sequence === LENDER_OUTREACH_KEY ? LENDER_OUTREACH_STEPS : stageSeq(m?.sequence)?.steps || STEPS);
 const LABEL: Record<string, string> = { statements: 'Statements', renewal: 'Renewal / MCA Old Packages', stage_docs: 'Missing Documents / New Packages', stage_ona: 'Offer not accepted', stage_review: 'Under review', stage_accepted: 'Offer accepted', stage_funded: 'Funded', missed_payments: 'Missed Payments', no_application: 'No Application', declined: 'MCA Declined Deals', referral: 'Referral' };
+/** What the Nurture pages say for each sequence: how many emails and on which days, from the same lists the sender uses. */
+export function sequencePlans(): Record<string, string> {
+  const say = (key: string) => {
+    const days = stepsOf({ sequence: key }).map((s) => Math.max(1, s.day)), last = days.pop();
+    if (stageSeq(key)?.daily) return `Sequence emails: ${days.length + 1}, one each workday.`;
+    return `Sequence emails: ${days.length + 1}, on ${days.length ? `days ${days.join(', ')} and` : 'day'} ${last}.${key === 'statements' || isStageSeq(key) ? ' Weekend days are moved to the next weekday.' : ''}`;
+  };
+  return Object.fromEntries(['offer', 'statements', 'renewal', LENDER_OUTREACH_KEY, ...STAGE_KEYS].map((k) => [k, say(k)]));
+}
 const digits = (s: string) => String(s || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
 const must = <T,>(r: { data: T; error: any }, what: string): T => { if (r.error) throw new Error(`${what}: ${r.error.message}`); return r.data; };
 const key = (x: string) => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/\b(llc|l l c|inc|incorporated|corp|corporation|co|company|ltd|pc|pllc|the|dba)\b|[^a-z0-9]/g, '');
@@ -218,6 +227,17 @@ function nextAfterSend(m: any, step: number, at: number): Date | null {
   if (!planned || !isBehind(m, step, at)) return planned;
   return new Date(Math.max(+planned, earliest(m, step + 1, at)));
 }
+/** What is saved once email `step` has left at `at`. The normal send and recovery (lib/jobs/recover.ts) both use it, so dates and the end are the same. */
+function afterSend(m: any, step: number, at: string, threadId?: string) {
+  const ex = { ...(m.extra || {}) };
+  for (const k of ['_sending_subject', '_sending_at', '_not_found_at', 'tries']) delete ex[k];
+  return {
+    emails_sent: step, sending_step: null, gmail_thread_id: threadId || m.gmail_thread_id,
+    last_contact_at: at, next_send_at: nextAfterSend(m, step, Date.parse(at))?.toISOString() ?? null,
+    next_action: step === stepsOf(m).length ? 'Last email sent: wait 3 days for a reply' : 'Sequence running: wait for a reply',
+    extra: ex,
+  };
+}
 /** Someone who is behind must wait when any sequence emailed the same address too recently. 0 = may be sent now, Infinity = another run is emailing them. */
 async function mustWaitUntil(sb: Sb, ws: string, m: any, step: number): Promise<number> {
   const now = Date.now();
@@ -310,7 +330,7 @@ async function sendingOn(sb: Sb, ws: string, errors: string[]): Promise<boolean>
 
 export async function sendDue(sb: Sb, ws: string, token: string, from: string, stopAt = Date.now() + 240_000) {
   const res = { sent: 0, skipped: 0, errors: [] as string[], recovered: null as unknown };
-  try { res.recovered = await recoverSending(sb, ws, token, RECOVER_MS); } catch (e) { res.errors.push('recover: ' + (e as Error).message); }
+  try { const r = await recoverSending(sb, ws, token, afterSend, RECOVER_MS); res.recovered = r; res.errors.push(...r.errors); } catch (e) { res.errors.push('recover: ' + (e as Error).message); }
   if (!(await sendingOn(sb, ws, res.errors))) return res; // people who are due keep their place
 
   const due = must(await sb.from('nurture_merchants').select('*').eq('workspace_id', ws).eq('status', 'active')
@@ -320,10 +340,16 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     if (stopAt - Date.now() < 20_000) break;
     if (m.excluded_reason) { res.skipped++; continue; }
 
+    // every save of this person: when the database refuses it, it is in the errors
+    const save = async (values: any) => {
+      const { error } = await sb.from('nurture_merchants').update(values).eq('id', m.id);
+      if (error) res.errors.push(`${m.business}: could not be saved: ${error.message}`);
+    };
     const stopMerchant = async (why: string, status = 'completed') => {
-      await sb.from('nurture_merchants').update({ status, next_action: why, next_send_at: null }).eq('id', m.id);
+      await save({ status, next_action: why, next_send_at: null });
       res.skipped++;
     };
+    if (!m.email) { await stopMerchant(NO_EMAIL, 'stopped'); continue; }
 
     if (m.sequence === 'statements') {
       if (isWeekend(Date.now())) { res.skipped++; continue; }
@@ -382,7 +408,7 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     // Claim: atomic lock. emails_sent must be unchanged: another run may have just sent this step
     const claim = must(await sb.from('nurture_merchants').update({
       sending_step: step, updated_at: new Date().toISOString(),
-      extra: { ...(m.extra || {}), _sending_subject: email.subject },
+      extra: { ...(m.extra || {}), _sending_subject: email.subject, _sending_at: new Date().toISOString(), _not_found_at: undefined },
     }).eq('id', m.id).eq('emails_sent', m.emails_sent).is('sending_step', null).select('id'), 'claim') as any[];
     if (!claim.length) continue;
 
@@ -390,7 +416,7 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
     let wait = Infinity;
     try { wait = await mustWaitUntil(sb, ws, m, step); } catch (err) { res.errors.push(`${m.business}: not sent, could not check their last email: ${(err as Error).message}`); }
     if (wait) {
-      await sb.from('nurture_merchants').update({ sending_step: null, extra: m.extra || {} }).eq('id', m.id);
+      await save({ sending_step: null, extra: m.extra || {} });
       await postpone(wait);
       continue;
     }
@@ -400,31 +426,25 @@ export async function sendDue(sb: Sb, ws: string, token: string, from: string, s
       const threadHeaders = m.gmail_thread_id ? `References: <${m.gmail_thread_id}>\r\nIn-Reply-To: <${m.gmail_thread_id}>\r\n` : '';
       sent = await gmail(token, 'POST', 'messages/send', { raw: b64url(threadHeaders + rfc822(m, email.subject, email.body)), ...(m.gmail_thread_id ? { threadId: m.gmail_thread_id } : {}) });
     } catch (err: any) {
-      const tries = (+(m.extra?.tries?.[`s${step}`]) || 0) + 1;
-      if (err.status && tries < 3) {
-        const ex = { ...(m.extra || {}), tries: { ...(m.extra?.tries || {}), [`s${step}`]: tries } };
-        delete ex._sending_subject;
-        await sb.from('nurture_merchants').update({ sending_step: null, extra: ex }).eq('id', m.id);
-      } else {
-        const ex = { ...(m.extra || {}) };
-        delete ex._sending_subject;
-        await sb.from('nurture_merchants').update({ sending_step: null, status: 'failed', next_action: err.status ? err.message : `Not sure step ${step} was sent (${err.message}). Check Gmail Sent.`, next_send_at: null, extra: ex }).eq('id', m.id);
+      // No clear answer (no reply, or an error inside Gmail): it may have gone out. Stays locked; recoverSending looks in Gmail Sent.
+      if (!err.status || err.status >= 500) {
+        res.errors.push(`${m.business}: not sure email ${step} was sent (${err.message}). Gmail Sent is checked before it is sent again.`);
+        continue;
       }
+      // 401, 403, 429: our whole Gmail account is refused (login, permission, daily limit), not this person. They keep their place and no try is counted.
+      const account = [401, 403, 429].includes(err.status);
+      const tries = (+(m.extra?.tries?.[`s${step}`]) || 0) + (account ? 0 : 1);
+      const ex = { ...(m.extra || {}) };
+      delete ex._sending_subject;
+      if (account || tries < 3) await save({ sending_step: null, extra: account ? ex : { ...ex, tries: { ...(ex.tries || {}), [`s${step}`]: tries } } });
+      else await save({ sending_step: null, status: 'stopped', next_send_at: null, extra: ex,
+        next_action: /\b(to header|recipient|address)\b/i.test(err.message) ? `${REFUSED} this address: check the email address` : `${REFUSED} this email 3 times: ${err.message}` });
       res.errors.push(`${m.business}: ${err.message}`);
       continue;
     }
 
     const at = new Date().toISOString();
-    const nextSend = nextAfterSend(m, step, Date.parse(at));
-    const ex = { ...(m.extra || {}) };
-    delete ex._sending_subject;
-    delete ex.tries;
-    await sb.from('nurture_merchants').update({
-      emails_sent: step, sending_step: null, gmail_thread_id: sent.threadId || m.gmail_thread_id,
-      last_contact_at: at, next_send_at: nextSend?.toISOString() ?? null,
-      next_action: step === steps.length ? 'Last email sent: wait 3 days for a reply' : 'Sequence running: wait for a reply',
-      extra: ex,
-    }).eq('id', m.id);
+    await save(afterSend(m, step, at, sent.threadId));
 
     await sb.from('nurture_events').upsert({
       workspace_id: ws, merchant_id: m.id, gmail_message_id: sent.id, gmail_thread_id: sent.threadId, direction: 'out',
@@ -455,11 +475,13 @@ Answer with JSON only: {"category":string,"interested":boolean|null,"asks_about_
 
 export async function checkReplies(sb: Sb, ws: string, token: string, since: Date) {
   const res = { checked: 0, replies: 0, errors: [] as string[] };
-  // only people we have emailed
-  const ms = must(await sb.from('nurture_merchants').select('*').eq('workspace_id', ws).not('last_contact_at', 'is', null), 'merchants') as any[];
+  // only people we have emailed, also when their first email is still locked (the job stopped while sending it)
+  const ms = [...must(await sb.from('nurture_merchants').select('*').eq('workspace_id', ws).not('last_contact_at', 'is', null), 'merchants') as any[],
+    ...must(await sb.from('nurture_merchants').select('*').eq('workspace_id', ws).is('last_contact_at', null).not('sending_step', 'is', null), 'locked merchants') as any[]];
+  const emailedAt = (m: any) => Date.parse(m.last_contact_at || m.extra?._sending_at || m.updated_at);
   if (!ms.length) return res;
   // one address can have an older finished row and a newer one: the most recently emailed row wins
-  const byAddr = new Map([...ms].sort((a, b) => Date.parse(a.last_contact_at) - Date.parse(b.last_contact_at)).map((m) => [m.email.toLowerCase(), m]));
+  const byAddr = new Map([...ms].sort((a, b) => emailedAt(a) - emailedAt(b)).map((m) => [m.email.toLowerCase(), m]));
   const ids = await listIds(token, `-from:me -in:chats after:${Math.floor(since.getTime() / 1000) - 600}`, 300);
   res.checked = ids.length;
   if (!ids.length) return res;
@@ -469,7 +491,7 @@ export async function checkReplies(sb: Sb, ws: string, token: string, since: Dat
   const mails = (await getMails(token, fresh)).sort((a, b) => a.date - b.date);
   for (const mail of mails) {
     const m = byAddr.get(addrOf(mail.from));
-    if (!m) continue;
+    if (!m || (!m.last_contact_at && mail.date < emailedAt(m))) continue; // written before our first email: not a reply
     try {
       const convo = must(await sb.from('nurture_events').select('*').eq('merchant_id', m.id).order('occurred_at'), 'events') as any[];
       const c = await classify(m, convo, mail);

@@ -5,47 +5,59 @@
 type Found = { id: string; threadId?: string } | null;
 export const STUCK_MS = 10 * 60_000;
 
+// Why the sender stopped someone (status "stopped", the reason in next_action). The database does not allow "failed" for these people.
+export const NO_EMAIL = 'No email address: add the email address', REFUSED = 'Gmail refused';
+/** Finds them for the count in Settings; people stopped by hand or by their reply have another reason. */
+export const STOPPED_BY_SENDER = `next_action.like.${REFUSED}*,next_action.like.No email address*`;
+
 /**
  * Nurture merchants left with sending_step set for 15+ minutes (the job stopped during or right after the send):
- * found in Gmail Sent → count updated; not there → lock cleared, so the step goes out exactly once.
+ * found in Gmail Sent → saved like a normal send (afterSend, from the sender), so they go on with the next email;
+ * not there twice, 15+ minutes apart (Gmail can be slow to show a new email) → lock cleared, so the step goes out once.
+ * Gmail cannot be read → nothing changes, the next run looks again. Someone who replied, or was paused or stopped, gets no new date.
  */
-export async function recoverSending(sb: any, ws: string, token: string, stuckMs = 15 * 60_000) {
-  const out = { checked: 0, markedSent: 0, requeued: 0, errors: [] as string[] };
-  const { data: stuck } = await sb.from('nurture_merchants').select('*').eq('workspace_id', ws)
+export async function recoverSending(sb: any, ws: string, token: string, afterSend: (m: any, step: number, at: string, threadId?: string) => any, stuckMs = 15 * 60_000) {
+  const out = { checked: 0, markedSent: 0, notFoundYet: 0, requeued: 0, errors: [] as string[] };
+  const { data: stuck, error } = await sb.from('nurture_merchants').select('*').eq('workspace_id', ws)
     .not('sending_step', 'is', null)
     .lt('updated_at', new Date(Date.now() - stuckMs).toISOString()).limit(50);
+  if (error) throw new Error(error.message);
   for (const m of (stuck || []) as any[]) {
     out.checked++;
+    // Saved only when nobody changed this person since we read them (two timers can run at once). Every save moves updated_at.
+    const save = async (values: any): Promise<boolean> => {
+      const r = await sb.from('nurture_merchants').update(values).eq('id', m.id).eq('sending_step', m.sending_step).eq('updated_at', m.updated_at).select('id');
+      if (r.error) throw new Error(r.error.message);
+      return !!r.data?.length;
+    };
     try {
       if (!m.email) {
-        await sb.from('nurture_merchants').update({ sending_step: null, status: 'failed', next_action: 'No email address', next_send_at: null }).eq('id', m.id);
+        await save({ sending_step: null, next_send_at: null, ...(m.status === 'active' ? { status: 'stopped', next_action: NO_EMAIL } : {}) });
         continue;
       }
-      const subject = m.extra?._sending_subject || '';
-      const hit = await findSent(token, m.email, subject, Date.parse(m.updated_at) - 2 * 60_000);
+      const ex = { ...(m.extra || {}) }, subject = ex._sending_subject || '';
+      // updated_at also moves when something else changes the person, so an older lock without a send time is searched from the start of the sequence
+      const from = ex._sending_at || (subject && m.started_at) || m.updated_at;
+      const hit = await findSent(token, m.email, subject, Date.parse(from) - 2 * 60_000);
       if (hit) {
-        const at = new Date().toISOString();
-        const ex = { ...(m.extra || {}) };
-        delete ex._sending_subject;
-        delete ex.tries;
-        const steps = getStepCount(m);
-        const nextSend = m.sending_step < steps ? calcNextFromMerchant(m) : null;
-        await sb.from('nurture_merchants').update({
-          emails_sent: m.sending_step, sending_step: null, gmail_thread_id: hit.threadId || m.gmail_thread_id,
-          last_contact_at: at, next_send_at: nextSend,
-          next_action: m.sending_step >= steps ? 'Last email sent: wait 3 days for a reply' : 'Sequence running: wait for a reply',
-          extra: ex,
-        }).eq('id', m.id);
+        const at = new Date(ex._sending_at || m.updated_at).toISOString();
+        const values = afterSend(m, m.sending_step, at, hit.threadId);
+        if (m.status !== 'active') {
+          values.next_send_at = null;
+          delete values.next_action;
+          if (m.last_contact_at && Date.parse(m.last_contact_at) > Date.parse(at)) delete values.last_contact_at; // their reply is newer
+        }
+        if (!(await save(values))) continue;
         await sb.from('nurture_events').upsert({
           workspace_id: ws, merchant_id: m.id, gmail_message_id: hit.id, gmail_thread_id: hit.threadId ?? null,
           direction: 'out', subject: subject || `Step ${m.sending_step}`, occurred_at: at,
         }, { onConflict: 'workspace_id,gmail_message_id', ignoreDuplicates: true });
         out.markedSent++;
+      } else if (!ex._not_found_at) {
+        if (await save({ extra: { ...ex, _not_found_at: new Date().toISOString() } })) out.notFoundYet++;
       } else {
-        const ex = { ...(m.extra || {}) };
-        delete ex._sending_subject;
-        await sb.from('nurture_merchants').update({ sending_step: null, extra: ex }).eq('id', m.id);
-        out.requeued++;
+        for (const k of ['_sending_subject', '_sending_at', '_not_found_at']) delete ex[k];
+        if (await save({ sending_step: null, extra: ex })) out.requeued++;
       }
     } catch (err) { out.errors.push(`${m.business}: ${(err as Error).message}`); }
   }
@@ -58,20 +70,10 @@ async function findSent(token: string, to: string, subject: string, afterMs: num
   const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=1&q=${encodeURIComponent(qy)}`, {
     headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000),
   });
-  const j = await r.json().catch(() => ({}));
+  const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(`Gmail said: ${j?.error?.message || r.statusText}`);
+  if (!j || typeof j !== 'object') throw new Error('Gmail gave an answer we could not read'); // never the same as "not sent"
   return j.messages?.[0] ? { id: j.messages[0].id, threadId: j.messages[0].threadId } : null;
-}
-
-// Minimal step count lookup for recovery (no server imports)
-function getStepCount(m: any): number {
-  const COUNTS: Record<string, number> = { offer: 6, statements: 8, renewal: 5, stage_docs: 7, stage_ona: 7, stage_review: 1, stage_accepted: 1, stage_funded: 5, lender_outreach: 5 };
-  return COUNTS[m.sequence] || 6;
-}
-
-function calcNextFromMerchant(m: any): string | null {
-  // A rough next_send_at for recovery: the actual engine recalculates on the next tick
-  return null; // the engine's housekeeping/sendDue will set the correct value
 }
 
 /**

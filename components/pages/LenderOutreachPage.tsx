@@ -59,7 +59,7 @@ export function LenderOutreachPage() {
     <main className="view" style={{ maxWidth: 'none' }}>
       <PageHead crumb={<><Link href="/nurture">Nurture Sequence</Link> / New Lender Outreach</>}
         title="New Lender Outreach"
-        sub="Lenders you have never submitted a deal to. 7 emails on workdays 1, 3, 5, 7, 9, 11 and 14. Nothing is sent before you press Approve."
+        sub={`Lenders you have never submitted a deal to.${data?.plans?.lender_outreach ? ' ' + data.plans.lender_outreach : ''} New people get nothing before you press Approve. People who were already started continue when sequence emails are ON.`}
         actions={<div className="row" style={{ gap: 6 }}>
           <button className="btn sm" onClick={() => { setAddOpen(true); loadLenders(); }}>+ Add lender</button>
           <button className="btn sm pri" disabled={!!busy} onClick={() => run('Finding eligible lenders…', async () => {
