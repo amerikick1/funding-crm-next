@@ -7,8 +7,9 @@ import { googleConfig } from '@/lib/google/server';
 
 export const SLACK_HOOK = /^https:\/\/hooks\.slack\.com\/(services|workflows|triggers)\/[A-Za-z0-9/_-]+$/;
 
-/** 'slack' = #funding-doctors (missing documents). 'slack_errors' = Maryam's private messages (errors, unreadable files). */
-export type SlackTo = 'slack' | 'slack_errors';
+/** 'slack' = #funding-doctors (missing documents). 'slack_errors' = Maryam's private messages (errors, unreadable files).
+ *  'slack_leads' = #meta-leads (new website survey leads, Alex 1/2/27). */
+export type SlackTo = 'slack' | 'slack_errors' | 'slack_leads';
 
 export async function slackHook(sb: any, ws: string, to: SlackTo = 'slack'): Promise<string | null> {
   const { data } = await sb.from('integrations').select('config, connected').eq('workspace_id', ws).eq('key', to).maybeSingle();
