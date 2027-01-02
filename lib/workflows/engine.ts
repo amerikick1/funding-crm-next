@@ -5,8 +5,11 @@ import 'server-only';
 // (supabase/migrations/20261224000047_email_workflows.sql); this file only talks to Gmail.
 import { watched } from '@/lib/alerts/errors';
 import { exactEmail, mimeBody, type EmailSpec } from '@/lib/email/template';
+import { refusal, type Refusal } from '@/lib/email/refusal';
+import { getMails } from '@/lib/google/jotform';
 import { OUT_HEADERS, sendMime } from '@/lib/google/outbox';
 import { gmailFinders, STUCK_MS } from '@/lib/jobs/recover';
+import { optOut, senderOf } from '@/lib/nurture/optout';
 import { isExact } from '@/lib/nurture/templates';
 import { leaveFolders } from './leave';
 import { savedFill, textFor } from './personal';
@@ -41,10 +44,7 @@ export function workflowEmail(name: string, subject: string, body: string): Emai
 const mail = (to: string, name: string, subject: string, body: string, exact: boolean) =>
   `${OUT_HEADERS}To: ${to}\r\nSubject: =?UTF-8?B?${Buffer.from(subject.replace(/\s+/g, ' ').trim()).toString('base64')}?=\r\n` + mimeBody(exact ? exactEmail(subject, body) : workflowEmail(name, subject, body));
 
-const addrOf = (h: string) => (String(h || '').match(/[\w.+'-]+@[\w-]+(\.[\w-]+)+/) || [''])[0].toLowerCase();
-const STOP_WORDS = /^\W*(stop|unsubscribe)\b|\bunsubscribe\b|\bopt(ing)?[ -]?out\b|\b(take|remove) (me|us) (off|from)\b|\bremove me\b|\b(do not|don'?t|stop) (contact|email|e-mail|message|messag|call)\w*\b/i;
-
-/** Anyone who replied since their first email stops in that workflow. "Stop" / "unsubscribe" also blocks them from every workflow. */
+/** Anyone who replied since their first email stops in that workflow. A clear "stop" or "not interested" ends every workflow and sequence (lib/nurture/optout.ts). */
 async function checkReplies(sb: any, ws: string, token: string) {
   const people = await allRows(() => sb.from('email_workflow_people').select('id, email, joined_at').eq('workspace_id', ws).eq('status', 'active').order('id'), 'people');
   if (!people.length) return { replied: 0, optedOut: 0 };
@@ -61,7 +61,7 @@ async function checkReplies(sb: any, ws: string, token: string) {
     if (!r.ok) throw new Error(`Gmail said: ${j?.error?.message || r.statusText}`);
     return j;
   };
-  const addrs = [...since.keys()], replied: string[] = [], out: string[] = [];
+  const addrs = [...since.keys()], replied: string[] = [], out = new Map<string, Refusal>();
   for (let i = 0; i < addrs.length; i += 30) {
     const part = addrs.slice(i, i + 30), after = Math.min(...part.flatMap((a) => since.get(a)!.map((x) => x.from)));
     let page = '';
@@ -72,13 +72,18 @@ async function checkReplies(sb: any, ws: string, token: string) {
       for (let k = 0; k < ids.length; k += 5) for (const m of await Promise.all(ids.slice(k, k + 5).map((id: string) => get(`messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Auto-Submitted`)))) {
         const h = (n: string) => String((m.payload?.headers || []).find((x: any) => x.name.toLowerCase() === n)?.value || '');
         if (/^auto/i.test(h('auto-submitted'))) continue; // out of office
-        for (const x of since.get(addrOf(h('from'))) || []) if (+m.internalDate > x.from) (STOP_WORDS.test(String(m.snippet || '').split(/On .{5,80} wrote:|From:/)[0]) ? out : replied).push(x.id);
+        const from = senderOf(h('from')), hit = (since.get(from) || []).filter((x) => +m.internalDate > x.from);
+        if (!hit.length) continue;
+        replied.push(...hit.map((x) => x.id));
+        const [full] = await getMails(token, [m.id]), why = full && refusal(full.text, full.subject); // the whole reply: the preview can be cut off
+        if (why && out.get(from) !== 'stop') out.set(from, why);
       }
       page = j.nextPageToken || '';
     } while (page);
   }
   const stop = async (ids: string[], status: string, note: string) => (ids.length ? must(await sb.rpc('email_workflow_stop', { p_ws: ws, p_people: [...new Set(ids)], p_status: status, p_note: note, p_actor: null }), 'reply') as number : 0);
-  const optedOut = await stop(out, 'opted_out', 'Asked us to stop emailing');
+  let optedOut = 0;
+  for (const [email, why] of out) optedOut += (await optOut(sb, ws, email, why)).workflows;
   return { optedOut, replied: await stop(replied, 'replied', 'They replied') };
 }
 

@@ -5,6 +5,7 @@ import { askJson } from '@/lib/claude/server';
 import { google } from '@/lib/google/server';
 import { businessKey, isBlockLayout, parseBlockSubmissions, toRows } from '@/lib/google/mapping';
 import { NURTURE_SHEET } from './sheet';
+import { optedOut } from './optout';
 
 // Nurture Sequence 2: "Get bank statements". Email only. One person (email address) is in one sequence only:
 // anyone already in the 14-day offer sequence is left there. Sources (read only):
@@ -55,7 +56,7 @@ export async function importStatements(sb: Sb, ws: string, token: string) {
   const kinds = new Map((must(await sb.from('pipeline_stages').select('key, kind').eq('workspace_id', ws), 'stages') as any[]).map((s) => [s.key, s.kind]));
   const dnc = new Set((must(await sb.from('do_not_call').select('phone').eq('workspace_id', ws), 'dnc') as any[]).map((x) => digits(x.phone)));
   const allMs = must(await sb.from('nurture_merchants').select('id, source_key, sequence, status, email').eq('workspace_id', ws), 'nurture') as any[];
-  const existing = new Map(allMs.map((m) => [m.source_key, m]));
+  const existing = new Map(allMs.map((m) => [m.source_key, m])), gone = await optedOut(sb, ws);
   // people in a running stage sequence (Missing docs, Offer not accepted, Funded, ...) stay there: one sequence per person
   const inStage = new Set(allMs.filter((m) => /^stage_/.test(m.sequence) && ['drafts_ready', 'active', 'replied', 'interested', 'negotiating', 'ready', 'follow_up', 'paused'].includes(m.status)).map((m) => String(m.email || '').toLowerCase()));
   const byMail = new Map<string, any>(), byKey = new Map<string, any>();
@@ -126,9 +127,11 @@ export async function importStatements(sb: Sb, ws: string, token: string) {
     const row: any = { workspace_id: ws, source_key: email, sequence: 'statements', segment: x.segment, deal_id: deal?.id ?? null, business: x.business.slice(0, 200), contact_name: x.contact, email, phone: x.phone,
       lender: x.lender, offer_amount: x.amount, offer_date: /^\d{4}-\d{2}-\d{2}$/.test(String(x.date)) ? x.date : null, offer_text: x.text.slice(0, 4000), sheet_notes: x.notes.slice(0, 6000),
       excluded_reason: excluded, extra: { agent: x.agent, from: x.from, stageAtStart: deal?.stage ?? null } };
+    if (!old && gone.has(email)) continue; // opted out: never added again
     if (!old) { fresh.push({ ...row, status: excluded ? 'excluded' : 'not_started' }); added++; continue; }
     const upd: any = { ...row };
     delete upd.extra; // keep stageAtStart from when it was added
+    if (old.status === 'opted_out') delete upd.excluded_reason; // keep why they opted out
     if (excluded && !['excluded', 'opted_out', 'stopped', 'completed'].includes(old.status)) {
       upd.status = 'excluded';
       upd.next_send_at = null;
