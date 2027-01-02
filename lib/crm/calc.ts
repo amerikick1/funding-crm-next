@@ -34,6 +34,10 @@ export const startDay = (t: number) => { const d = new Date(t); d.setHours(0, 0,
 export const parseDay = (s: string) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1, 12).getTime(); };
 export const monthStart = (now: number) => { const n = new Date(now); return new Date(n.getFullYear(), n.getMonth(), 1).getTime(); };
 
+// ---------- products ----------
+/** The products every workspace has; a workspace can add its own (legacy_state.extraProducts). */
+export const PRODUCTS = ['MCA', 'Line of Credit', 'Term Loan', 'Equipment Financing', 'SBA Loan', 'Invoice Factoring'];
+
 // ---------- stages and documents ----------
 const BASE_DOCS = ['app', 'bs1', 'bs2', 'bs3', 'bs4', 'dl', 'vc', 'stips'];
 /** Required documents for a product (custom list in settings wins). */

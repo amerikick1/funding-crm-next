@@ -137,7 +137,7 @@ type Maps = { member: Map<string, string>; memberKey: Map<string, string>; lende
   deal: Map<string, string>; dealCode: Map<string, string>; lead: Map<string, string>; withAccount: Set<string>;
   row: Map<string, string>;   // 'table|key' -> database id of every record that is saved from here
   pos: Map<string, number> }; // 'table|key' -> its place in the list (extra.pos); it never changes once the record has one
-const newMaps = (): Maps => ({ row: new Map(), pos: new Map(), member: new Map(), memberKey: new Map(), lender: new Map(), lenderCode: new Map(), deal: new Map(), dealCode: new Map(), lead: new Map(), withAccount: new Set() });
+export const newMaps = (): Maps => ({ row: new Map(), pos: new Map(), member: new Map(), memberKey: new Map(), lender: new Map(), lenderCode: new Map(), deal: new Map(), dealCode: new Map(), lead: new Map(), withAccount: new Set() });
 
 export type SyncCtx = { sb: Sb; ws: string; myMemberId: string; role: 'owner' | 'agent'; access: Access };
 
@@ -169,8 +169,31 @@ function timeline(rows: Obj[], byPos: (a: Obj, b: Obj) => number) {
   return [...rows].sort((a, b) => ms(b.occurred_at) - ms(a.occurred_at) || byPos(a, b));
 }
 
-// Database rows -> the app's records. Used when everything is loaded, and when the newest copy of one record is read.
-function records(maps: Maps) {
+/** People and lenders by their database id: records() needs them to name owners and lenders. */
+export function knowPeople(maps: Maps, members: Obj[], lenders: Obj[]) {
+  for (const m of members) { const key = m.legacy_key || m.id; maps.member.set(key, m.id); maps.memberKey.set(m.id, key); if (m.user_id) maps.withAccount.add(key); }
+  for (const l of lenders) { maps.lender.set(l.code, l.id); maps.lenderCode.set(l.id, l.code); }
+}
+
+/** Settings, team, stages and lenders in the app's shape. */
+export function basics({ ex, byPos }: ReturnType<typeof records>, w: Obj, members: Obj[], stages: Obj[], lenders: Obj[], myMemberId: string): Obj {
+  const me = members.find((m) => m.id === myMemberId);
+  return {
+    settings: { ...(w.legacy_state?.settingsRest || {}), company: w.name, user: me ? (me.legacy_key || me.id) : 'u1',
+      defPoints: +w.default_points, partnerSplit: +w.partner_split, clawDays: w.clawback_days },
+    team: members.filter((m) => m.active).sort(byPos).map((m) => ({ ...ex(m), id: m.legacy_key || m.id, name: m.name, color: m.color })),
+    stages: stages.sort((a, b) => a.position - b.position).map((s) => ({ ...ex(s), id: s.key, name: s.name, type: s.kind, prob: +s.probability })),
+    lenders: lenders.sort(byPos).map((l) => ({ ...ex(l), id: l.code, name: l.name, contact: l.contact, email: l.email, phone: l.phone,
+      products: l.products, minAmt: num(l.min_amount), maxAmt: num(l.max_amount), minRev: num(l.min_revenue), minFico: l.min_fico,
+      minTib: l.min_tib, maxPos: l.max_positions, noInd: l.excluded_industries, noStates: l.excluded_states, points: num(l.points),
+      days: l.funding_days, active: l.active, notes: l.notes, sheetName: l.sheet_name, stage: l.stage, inactiveWhy: l.inactive_reason,
+      portal: l.portal, maxNsf: l.max_nsf, minPos: l.min_positions, minAdb: num(l.min_adb), minDeposits: l.min_deposits,
+      restricted: l.restricted, ...(l.tiers?.length ? { tiers: l.tiers } : {}) })),
+  };
+}
+
+// Database rows -> the app's records. Used when everything is loaded, when the newest copy of one record is read, and for the fast lists (quick.ts).
+export function records(maps: Maps) {
   const mk = (id: string | null) => (id ? maps.memberKey.get(id) ?? '' : '');
   const lc = (id: string | null) => (id ? maps.lenderCode.get(id) ?? '' : '');
   const ex = (r: Obj) => { const { pos: _p, ...e } = r.extra || {}; return e; };
@@ -260,8 +283,7 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
   const timeline = readTimeline(ctx);   // starts now: opening does not wait for it
   timeline.catch(() => { /* reported by whoever waits for it */ });
 
-  for (const m of members) { const key = m.legacy_key || m.id; maps.member.set(key, m.id); maps.memberKey.set(m.id, key); if (m.user_id) maps.withAccount.add(key); }
-  for (const l of lenders) { maps.lender.set(l.code, l.id); maps.lenderCode.set(l.id, l.code); }
+  knowPeople(maps, members, lenders);
   for (const d of deals) { maps.deal.set(d.code, d.id); maps.dealCode.set(d.id, d.code); }
   for (const l of leads) maps.lead.set(l.code, l.id);
   const known = (table: string, rows: Obj[], key: (r: Obj) => any = (r) => r.code) => { for (const r of rows) if (key(r)) { maps.row.set(`${table}|${key(r)}`, r[idCol(table)]); maps.pos.set(`${table}|${key(r)}`, r.extra?.pos ?? 0); } };
@@ -275,27 +297,18 @@ export async function load(ctx: SyncCtx): Promise<{ S: Obj | null; initialized: 
   const initialized = !!w.initialized_at || deals.length > 0 || lenders.length > 0 || leads.length > 0 || members.length > 1;
   if (!initialized) return { S: null, initialized, maps, timeline };
 
-  const { mk, lc, ex, byPos, toDeal, toLead } = records(maps);
+  const rec = records(maps), { mk, lc, ex, byPos, toDeal, toLead } = rec;
   const newest = (col: string) => (a: Obj, b: Obj) => ms(b[col]) - ms(a[col]);
   const group = (rows: Obj[], key: string) => { const g = new Map<string, Obj[]>(); for (const r of rows) { const k = r[key]; if (!g.has(k)) g.set(k, []); g.get(k)!.push(r); } return g; };
   const subsBy = group(subs, 'deal_id'), offersBy = group(offers, 'deal_id'), docsBy = group(documents, 'deal_id'), fundBy = group(fundings, 'deal_id');
   const ls = w.legacy_state || {};
-  const me = members.find((m) => m.id === ctx.myMemberId);
+  const base = basics(rec, w, members, stages, lenders, ctx.myMemberId);
   let theme: string | undefined; try { theme = localStorage.getItem(THEME_KEY) || undefined; } catch { /* private mode */ }
 
   const S: Obj = {
     ...(ls.other || {}),
     v: ls.v ?? 1,
-    settings: { ...(ls.settingsRest || {}), company: w.name, user: me ? (me.legacy_key || me.id) : 'u1',
-      defPoints: +w.default_points, partnerSplit: +w.partner_split, clawDays: w.clawback_days, ...(theme ? { theme } : {}) },
-    team: members.filter((m) => m.active).sort(byPos).map((m) => ({ ...ex(m), id: m.legacy_key || m.id, name: m.name, color: m.color })),
-    stages: stages.sort((a, b) => a.position - b.position).map((s) => ({ ...ex(s), id: s.key, name: s.name, type: s.kind, prob: +s.probability })),
-    lenders: lenders.sort(byPos).map((l) => ({ ...ex(l), id: l.code, name: l.name, contact: l.contact, email: l.email, phone: l.phone,
-      products: l.products, minAmt: num(l.min_amount), maxAmt: num(l.max_amount), minRev: num(l.min_revenue), minFico: l.min_fico,
-      minTib: l.min_tib, maxPos: l.max_positions, noInd: l.excluded_industries, noStates: l.excluded_states, points: num(l.points),
-      days: l.funding_days, active: l.active, notes: l.notes, sheetName: l.sheet_name, stage: l.stage, inactiveWhy: l.inactive_reason,
-      portal: l.portal, maxNsf: l.max_nsf, minPos: l.min_positions, minAdb: num(l.min_adb), minDeposits: l.min_deposits,
-      restricted: l.restricted, ...(l.tiers?.length ? { tiers: l.tiers } : {}) })),
+    ...base, settings: { ...base.settings, ...(theme ? { theme } : {}) },
     deals: deals.sort(byPos).map((d) => toDeal(d, docsBy.get(d.id), subsBy.get(d.id), offersBy.get(d.id), fundBy.get(d.id))),
     leads: leads.sort(byPos).map(toLead),
     tasks: tasks.sort(byPos).map((t) => ({ ...ex(t), ...(t.deal_id && !t.extra?.deal ? { deal: maps.dealCode.get(t.deal_id) } : {}), id: t.code, title: t.title, due: t.due_date ?? (t.extra?.due ?? ''), owner: t.extra?.owner ?? mk(t.owner_id), done: t.done, created: ms(t.created_at), ...(t.created_by_workflow ? { auto: t.created_by_workflow } : {}) })),
