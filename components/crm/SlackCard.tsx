@@ -6,10 +6,11 @@ import { useEffect, useState } from 'react';
 type State = { connected: boolean; tail: string | null };
 const TEXT = {
   slack: { title: 'Slack alerts', about: 'When an application email is missing bank statements or a signed application, an alert goes to Slack straight away. It stops once everything has arrived.', label: 'Slack webhook link', post: <><b>#funding-doctors</b> under “Post to”</> },
+  slack_leads: { title: 'New website leads', about: 'When someone fills out the website survey, the new lead (name, phone, email, amount, revenue) is posted to Slack straight away.', label: 'Slack webhook link for new website leads', post: <><b>#meta-leads</b> under “Post to”</> },
   slack_errors: { title: 'Error alerts (Maryam)', about: 'When something in the CRM fails, or a file cannot be read or saved, a private Slack message goes to Maryam. The same error is sent at most once a day.', label: 'Slack webhook link for error alerts', post: <><b>your own name</b> under “Post to”, so the alerts come to you directly</> },
 };
 export function SlackCard() {
-  return <><SlackBox to="slack" /><SlackBox to="slack_errors" /></>;
+  return <><SlackBox to="slack" /><SlackBox to="slack_leads" /><SlackBox to="slack_errors" /></>;
 }
 
 function SlackBox({ to }: { to: keyof typeof TEXT }) {
@@ -18,7 +19,7 @@ function SlackBox({ to }: { to: keyof typeof TEXT }) {
   const [url, setUrl] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
-  const load = () => fetch('/api/alerts/slack').then((r) => r.json()).then((j) => setSt(j.error ? null : to === 'slack' ? j : j.errors)).catch(() => setSt(null));
+  const load = () => fetch('/api/alerts/slack').then((r) => r.json()).then((j) => setSt(j.error ? null : to === 'slack' ? j : to === 'slack_leads' ? j.leads : j.errors)).catch(() => setSt(null));
   useEffect(() => { load(); }, []);
   const act = async (body: object) => {
     setBusy(true); setMsg('');
