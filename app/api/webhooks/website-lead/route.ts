@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { adminClient } from '@/lib/google/background';
+import { workspaceToken } from '@/lib/google/server';
+import { sendSlack } from '@/lib/alerts/slack';
 
 // The website survey (allstatefundpros.com/survey) posts its answers to Zapier; a Zapier
 // "Webhooks by Zapier → POST" step forwards them here. Each submission becomes a Lead with
@@ -17,6 +19,7 @@ const firstAmount = (s: string) => { const m = s.replace(/,/g, '').match(/\$?(\d
 // The survey page posts here directly from the visitor's browser. Those posts carry no secret
 // (page code is public), so they are only accepted from our own website, must leave the hidden
 // trap field empty, and are limited per visitor. Zapier or other servers use the secret instead.
+const WEB_LEADS_SHEET = '1jzk73ctxed3mTvO2Xa9GLwaYB6GBHL12lxVoaMYD1ik'; // Allstate Leads — Web & Facebook
 const SITES = ['https://allstatefundpros.com', 'https://www.allstatefundpros.com'];
 const recentHits = new Map<string, number[]>();
 const cors = (origin: string) => (SITES.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' } : {}) as Record<string, string>;
@@ -61,11 +64,11 @@ export async function POST(req: Request) {
   const purpose = pick(body, 'What Do You Need The Financing For?', 'purpose');
   const business = pick(body, 'Business Name', 'business', 'company') || `${name} (website survey)`;
   const source = pick(body, 'source') || 'Website form';
-  const companyType = pick(body, 'What type of company do you have?', 'company_type');
-  const checking = pick(body, 'Do you have a business checking account?', 'has_checking');
-  const tib = pick(body, 'How long has your business been operating?', 'tib', 'time_in_business');
-  const revenue = pick(body, 'What is your average monthly revenue?', 'monthly_revenue', 'revenue');
-  const creditScore = pick(body, 'What is your personal credit score?', 'credit_score', 'fico');
+  const companyType = pick(body, 'Please, Select Your Company Type', 'What type of company do you have?', 'company_type');
+  const checking = pick(body, 'Do You Currently Have A Business Checking Account?', 'Do you have a business checking account?', 'has_checking');
+  const tib = pick(body, 'How Long Have You Been In Business?', 'How long has your business been operating?', 'tib', 'time_in_business');
+  const revenue = pick(body, 'How Much Revenue Was Deposited Into Your Business Account Last Month?', 'What is your average monthly revenue?', 'monthly_revenue', 'revenue');
+  const creditScore = pick(body, 'What Is Your Approximate Credit Score?', 'What is your personal credit score?', 'credit_score', 'fico');
   const extra: Record<string, string | boolean> = {};
   if (checking) extra.has_checking = /yes/i.test(checking);
   if (tib) extra.tib = tib;
@@ -78,6 +81,23 @@ export async function POST(req: Request) {
 
   const { data: ws } = await sb.from('workspaces').select('id').order('created_at').limit(1).single();
   if (!ws) return reply('no workspace', 503);
+  // Website survey (not FB): also add a row to the "Web Leads" tab of the "Allstate Leads — Web & Facebook" sheet, like Zapier
+  // did before 12/29, and post an alert to Slack #funding-doctors (Alex, 1/2/27). A Google or Slack problem never stops the lead.
+  const notify = async (code: string, again: boolean) => {
+    if (source === 'FB Leads') return;
+    try {
+      const { token } = await workspaceToken(sb, ws.id);
+      const ts = pick(body, 'Entry Date') || new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const row = [ts, first, last, phone, email, companyType, checking, tib, revenue, capital, purpose, creditScore];
+      const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${WEB_LEADS_SHEET}/values/${encodeURIComponent("'Web Leads'!A:L")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+        { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ values: [row] }), signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) console.error('website-lead sheet append', r.status, (await r.text()).slice(0, 300));
+    } catch (e) { console.error('website-lead sheet append', (e as Error).message); }
+    const text = [`:globe_with_meridians: *${again ? 'Website survey again' : 'New website lead'}* ${code}: ${name}`,
+      [phone, email].filter(Boolean).join(' · '),
+      [capital && `Needs ${capital}`, revenue && `Revenue ${revenue}`, tib && `In business ${tib}`, creditScore && `Credit ${creditScore}`, purpose].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+    await sendSlack(sb, ws.id, text).catch(() => false);
+  };
 
   // Same person again within 30 days: add the answers to the existing lead.
   const since = new Date(Date.now() - 30 * 86400e3).toISOString();
@@ -86,6 +106,7 @@ export async function POST(req: Request) {
   const dup = (recent || []).find((l: any) => (email && l.email?.toLowerCase() === email) || (ph.length === 10 && digits(l.phone || '').slice(-10) === ph));
   if (dup) {
     await sb.from('leads').update({ notes: `${dup.notes ? dup.notes + '\n\n' : ''}${note}`, updated_at: new Date().toISOString() }).eq('id', dup.id);
+    await notify(dup.code, true);
     return reply({ ok: true, lead: dup.code, updated: true });
   }
 
@@ -99,7 +120,7 @@ export async function POST(req: Request) {
       ...(companyType ? { industry: companyType } : {}),
       ...(Object.keys(extra).length ? { extra } : {}),
     });
-    if (!error) return reply({ ok: true, lead: code });
+    if (!error) { await notify(code, false); return reply({ ok: true, lead: code }); }
     if (!/duplicate|unique/i.test(error.message)) return reply(`save failed: ${error.message}`, 500);
   }
   return reply('could not get a lead number', 500);
