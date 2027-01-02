@@ -2480,6 +2480,41 @@ export type Database = {
         }
         Returns: Json
       }
+      fit_page: {
+        Args: {
+          ws: string
+          p_skip?: number
+          p_take?: number
+        }
+        Returns: Json
+      }
+      lender_totals: {
+        Args: {
+          ws: string
+        }
+        Returns: Json
+      }
+      offers_page: {
+        Args: {
+          ws: string
+          p_month?: string
+          p_skip?: number
+          p_take?: number
+        }
+        Returns: Json
+      }
+      submissions_page: {
+        Args: {
+          ws: string
+          p_stages?: string[]
+          p_statuses?: string[]
+          p_from?: string
+          p_to?: string
+          p_skip?: number
+          p_take?: number
+        }
+        Returns: Json
+      }
       jotform_ingest: {
         Args: { p_row: Json; p_secret: string }
         Returns: undefined

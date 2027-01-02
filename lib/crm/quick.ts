@@ -174,6 +174,6 @@ const shown = new Promise<void>((r) => { open = r; });
 /** The fast list or deal is on screen, or will not come. */
 export const firstRowsShown = () => open();
 /** The pages that come first. */
-export const isFastPage = (path: string) => /^\/deals(\/|$)/.test(path);
+export const isFastPage = (path: string) => /^\/(deals(\/|$)|(submissions|offers|lenders|fit)\/?$)/.test(path);
 /** Waits for that, `ms` at most. */
 export const firstRows = (ms: number) => Promise.race([shown, new Promise<void>((r) => setTimeout(r, ms))]);

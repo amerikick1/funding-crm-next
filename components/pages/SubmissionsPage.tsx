@@ -5,11 +5,14 @@ import { SentProof, SourceTag } from '@/components/crm/SourceTag';
 import { usePager, pager } from '@/components/crm/Pager';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useCrm } from '@/lib/crm/store';
+import { useSession } from '@/components/auth/SessionProvider';
+import { canWrite } from '@/lib/crm/access';
+import { PER_PAGE, pageOf, readSubmissions, stale, subLines, useQuickLending } from '@/lib/crm/quickLending';
 import { Loading, PageHead } from '@/components/crm/ui';
 import * as C from '@/lib/crm/calc';
 
 // Submissions (original submissions()). The status dropdown keeps the original action (data-act="sub-status").
+// The page first shows one page of lines straight from the database (lib/crm/quickLending.ts); then it goes on with the old system's data.
 const SUB_ST = ['Submitted', 'In review', 'Approved', 'Declined'];
 const fdate = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const NYD = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
@@ -40,22 +43,30 @@ const chipStyle = (name: string, on: boolean) => {
 const toggle = (set: string[], v: string) => (set.includes(v) ? set.filter((x) => x !== v) : [...set, v]);
 
 export function SubmissionsPage() {
-  const crm = useCrm();
-  const pg = usePager();
+  const pg = usePager(PER_PAGE), session = useSession();
   const [stF, setStF] = useState<string[]>([]); // Stage now (several allowed)
   const [subF, setSubF] = useState<string[]>([]); // Status (several allowed)
   const [sent, setSent] = useState<[string, string]>(['', '']);
   const [upd, setUpd] = useState<[string, string]>(['', '']);
+  // "Last update" is read from the text of each line, so that filter waits for the old system
+  const at = pageOf(pg), fast = useQuickLending(pg, at && !upd[0] && !upd[1] ? { ...at, stages: stF, statuses: subF, from: sent[0], to: sent[1] } : null, readSubmissions);
+  const { old, crm, data } = fast;
   if (!crm) return <Loading />;
-  const S = crm.S as any;
+  const S = crm.S as any, loading = !old && !data;
   const lname = (id: string) => (S.lenders.find((l: any) => l.id === id) || { name: 'Unknown lender' }).name;
-  const rows = S.deals.flatMap((d: any) => d.subs.map((s: any) => { const x = subColumns(s.status, s.note, s.date); return { d, s, x, up: lastDay(`${x.d}\n${x.e}`, s.date) }; }));
+  const line = ({ d, s }: any) => { const x = subColumns(s.status, s.note, s.date); return { d, s, x, up: lastDay(`${x.d}\n${x.e}`, s.date) }; };
+  const rows = data ? subLines(fast.base!, data.rows).map(line) : S.deals.flatMap((d: any) => d.subs.map((s: any) => line({ d, s })));
   // dates first, then each chip row counts what the other filters leave
   const dated = rows.filter((r: any) => inRange(dayNY(r.s.date), sent[0], sent[1]) && inRange(r.up, upd[0], upd[1]));
   const byStage = (r: any) => !stF.length || stF.includes(r.d.stage);
   const byStatus = (r: any) => !subF.length || subF.includes(r.s.status);
-  const all = dated.filter((r: any) => byStage(r) && byStatus(r)).sort((a: any, b: any) => b.s.date - a.s.date);
-  const stagesHere = [...new Set(rows.map((r: any) => r.d.stage))].sort((a: any, b: any) => C.sIdx(S, a) - C.sIdx(S, b)) as string[];
+  const all = data ? rows : dated.filter((r: any) => byStage(r) && byStatus(r)).sort((a: any, b: any) => b.s.date - a.s.date);
+  const inAll = data ? data.all : rows.length, shown = data ? data.total : all.length;
+  const stagesHere = [...new Set(loading ? stF : data ? Object.keys(data.stages) : rows.map((r: any) => r.d.stage))].sort((a: any, b: any) => C.sIdx(S, a) - C.sIdx(S, b)) as string[];
+  const ofStage = (k: string) => (loading ? null : data ? data.stages[k] ?? 0 : dated.filter((r: any) => r.d.stage === k && byStatus(r)).length);
+  const ofStatus = (k: string) => (loading ? null : data ? data.statuses[k] ?? 0 : dated.filter((r: any) => r.s.status === k && byStage(r)).length);
+  fast.keep(shown);
+  const list = pager(pg, all, data ? shown : undefined);
   const any = stF.length || subF.length || sent[0] || sent[1] || upd[0] || upd[1];
   const dateBox = (label: string, v: [string, string], set: (x: [string, string]) => void) => (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -80,24 +91,24 @@ export function SubmissionsPage() {
   const row = { display: 'flex', flexWrap: 'nowrap', gap: 8, alignItems: 'center', overflowX: 'auto', minWidth: 0 } as const;
   return (
     <main className="view">
-      <PageHead crumb="Lending" title="Submissions" sub="Every file sent to a lender and where it stands." />
+      <PageHead crumb="Lending" title="Submissions" sub="Every file sent to a lender and where it stands." actions={old || !canWrite(session) ? null : <span className="mute" role="status">Getting ready…</span>} />
       <div style={{ display: 'grid', gridTemplateColumns: '96px 1fr', rowGap: 12, columnGap: 16, padding: '14px 16px', marginBottom: 14, border: '1px solid #ffffff1a', borderRadius: 12, background: '#ffffff05' }}>
         <div style={label}>Stage now</div>
         <div className="noscroll" style={row}>
           {pill('All', !stF.length, null, () => setStF([]), true)}
-          {stagesHere.map((k) => pill(C.stage(S, k).name, stF.includes(k), dated.filter((r: any) => r.d.stage === k && byStatus(r)).length, () => setStF(toggle(stF, k))))}
+          {stagesHere.map((k) => pill(C.stage(S, k).name, stF.includes(k), ofStage(k), () => setStF(toggle(stF, k))))}
         </div>
         <div style={label}>Status</div>
         <div className="noscroll" style={row}>
           {pill('All', !subF.length, null, () => setSubF([]), true)}
-          {SUB_ST.map((k) => pill(k, subF.includes(k), dated.filter((r: any) => r.s.status === k && byStage(r)).length, () => setSubF(toggle(subF, k))))}
+          {SUB_ST.map((k) => pill(k, subF.includes(k), ofStatus(k), () => setSubF(toggle(subF, k))))}
         </div>
         <div style={label}>Dates</div>
         <div style={{ ...row, gap: 20, flexWrap: 'wrap', overflowX: 'visible' }}>
           {dateBox('Sent', sent, setSent)}
           {dateBox('Last update', upd, setUpd)}
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ fontSize: 13, color: 'var(--mute, #9aa3b2)' }}><b style={{ color: '#fff' }}>{all.length}</b> of {rows.length} shown</span>
+            <span style={{ fontSize: 13, color: 'var(--mute, #9aa3b2)' }}>{loading ? 'Loading…' : <><b style={{ color: '#fff' }}>{shown}</b> of {inAll} shown</>}</span>
             {any ? <button className="btn" style={{ height: 32 }} onClick={() => { setStF([]); setSubF([]); setSent(['', '']); setUpd(['', '']); }}>Clear filters</button> : null}
           </span>
         </div>
@@ -105,25 +116,25 @@ export function SubmissionsPage() {
       <div className="tw">
         <table className="stack">
           <thead><tr><th style={{ minWidth: 200 }}>Deal</th><th style={{ minWidth: 120 }}>Stage now</th><th style={{ minWidth: 150 }}>Lender</th><th style={{ minWidth: 130 }}>Sent</th><th style={{ minWidth: 140 }}>Status</th><th style={{ minWidth: 260 }}>Where it stands</th><th style={{ minWidth: 260 }}>Lender answer / decline reason</th></tr></thead>
-          <tbody>
-            {all.length ? pager(pg, all).items.map(({ d, s, x }: any) => (
+          <tbody {...stale(fast)}>
+            {all.length ? list.items.map(({ d, s, x }: any) => (
               <tr key={d.id + s.id}>
                 <td><Link href={`/deals/${encodeURIComponent(d.id)}`} className="t1">{d.business}</Link><div className="t2">{d.id} · {C.money(d.amount)}</div></td>
                 <td>{C.stage(S, d.stage).name}</td>
                 <td><b>{lname(s.lender)}</b></td>
                 <td style={{ whiteSpace: 'nowrap', fontSize: 13, lineHeight: 1.5 }}><div>{fdate(s.date)}</div>{['Submitted', 'In review'].includes(s.status) ? <div className="mute">Waiting {Math.floor((Date.now() - s.date) / C.DAY)} days</div> : null}</td>
                 <td>
-                  <select key={s.status} className="inp" data-act="sub-status" data-id={d.id} data-s={s.id} aria-label="Status" defaultValue={s.status}>
+                  <select key={s.status} className="inp" data-act="sub-status" disabled={!old} data-id={d.id} data-s={s.id} aria-label="Status" defaultValue={s.status}>
                     {SUB_ST.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><SourceTag s={s} /><SentProof s={s} /></div>
                 </td>
                 {(() => <><td style={{ fontSize: 13, lineHeight: 1.45 }}>{x.d}</td><td style={{ fontSize: 13, lineHeight: 1.45, color: s.status === 'Declined' ? 'var(--bad, #c0392b)' : undefined }}>{x.e || <span className="mute">No answer yet</span>}</td></>)()}
               </tr>
-            )) : <tr><td colSpan={7} className="empty">{rows.length ? 'No submissions match these filters.' : 'No submissions yet.'}</td></tr>}
+            )) : <tr><td colSpan={7} className="empty">{loading ? 'Loading…' : inAll ? 'No submissions match these filters.' : 'No submissions yet.'}</td></tr>}
           </tbody>
         </table>
-        {pager(pg, all).bar}
+        {list.bar}
       </div>
     </main>
   );
